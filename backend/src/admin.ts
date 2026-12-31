@@ -55,18 +55,18 @@ router.get('/users',requireAdmin,async(req,res)=>{
   res.json({users:users.map((u:any)=>({id:String(u._id),email:u.email||'',phone:u.phone||'',displayName:u.profile?.displayName||'',avatarUrl:u.profile?.avatarUrl||'',isActive:u.isActive!==false,createdAt:u.createdAt||null})),total,page,pages:Math.max(1,Math.ceil(total/25))});
 });
 router.post('/users/:id/ban',requireAdmin,async(req,res)=>{
-  if(!mongoose.Types.ObjectId.isValid(req.params.id))return res.status(400).json({error:'Invalid user id'});
+  if(!mongoose.Types.ObjectId.isValid(String(req.params.id)))return res.status(400).json({error:'Invalid user id'});
   const minutes=req.body.durationMinutes===null?null:Number(req.body.durationMinutes);
   if(minutes!==null&&(!Number.isFinite(minutes)||minutes<1||minutes>525600))return res.status(400).json({error:'Ban duration must be between 1 minute and 365 days, or null for permanent'});
   const reason=String(req.body.reason||'Admin moderation').trim().slice(0,500);
   const banUntil=minutes===null?null:new Date(Date.now()+minutes*60000);
-  const result=await userModel().updateOne({_id:req.params.id},{$set:{isActive:false,banUntil,banReason:reason}});
+  const result=await userModel().updateOne({_id:String(req.params.id)},{$set:{isActive:false,banUntil,banReason:reason}});
   if(!result.matchedCount)return res.status(404).json({error:'User not found'});
   res.json({ok:true,banUntil,permanent:minutes===null});
 });
 router.post('/users/:id/unban',requireAdmin,async(req,res)=>{
-  if(!mongoose.Types.ObjectId.isValid(req.params.id))return res.status(400).json({error:'Invalid user id'});
-  const result=await userModel().updateOne({_id:req.params.id},{$set:{isActive:true,banUntil:null,banReason:''}});
+  if(!mongoose.Types.ObjectId.isValid(String(req.params.id)))return res.status(400).json({error:'Invalid user id'});
+  const result=await userModel().updateOne({_id:String(req.params.id)},{$set:{isActive:true,banUntil:null,banReason:''}});
   if(!result.matchedCount)return res.status(404).json({error:'User not found'});
   res.json({ok:true});
 });
