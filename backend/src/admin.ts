@@ -39,7 +39,7 @@ router.post('/logout',requireAdmin,async(req,res)=>{
 });
 router.get('/overview',requireAdmin,async(_req,res)=>{
   const [totalUsers,activeUsers,bannedUsers]=await Promise.all([
-    userModel().countDocuments({}),User.countDocuments({isActive:{$ne:false}}),User.countDocuments({isActive:false})
+    userModel().countDocuments({}),userModel().countDocuments({isActive:{$ne:false}}),userModel().countDocuments({isActive:false})
   ]);
   res.json({totalUsers,activeUsers,bannedUsers,modules:{advertisements:'planned',coins:'planned',agents:'planned',reports:'planned',liveModeration:'planned'}});
 });
@@ -50,7 +50,7 @@ router.get('/users',requireAdmin,async(req,res)=>{
   if(q){const safe=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');filter.$or=[{email:{$regex:safe,$options:'i'}},{phone:{$regex:safe,$options:'i'}},{'profile.displayName':{$regex:safe,$options:'i'}}];}
   const [users,total]=await Promise.all([
     userModel().find(filter).select('email phone profile isActive createdAt').sort({createdAt:-1}).skip((page-1)*25).limit(25).lean(),
-    User.countDocuments(filter)
+    userModel().countDocuments(filter)
   ]);
   res.json({users:users.map((u:any)=>({id:String(u._id),email:u.email||'',phone:u.phone||'',displayName:u.profile?.displayName||'',avatarUrl:u.profile?.avatarUrl||'',isActive:u.isActive!==false,createdAt:u.createdAt||null})),total,page,pages:Math.max(1,Math.ceil(total/25))});
 });
@@ -66,7 +66,7 @@ router.post('/users/:id/ban',requireAdmin,async(req,res)=>{
 });
 router.post('/users/:id/unban',requireAdmin,async(req,res)=>{
   if(!mongoose.Types.ObjectId.isValid(req.params.id))return res.status(400).json({error:'Invalid user id'});
-  const result=await User.updateOne({_id:req.params.id},{$set:{isActive:true,banUntil:null,banReason:''}});
+  const result=await userModel().updateOne({_id:req.params.id},{$set:{isActive:true,banUntil:null,banReason:''}});
   if(!result.matchedCount)return res.status(404).json({error:'User not found'});
   res.json({ok:true});
 });
