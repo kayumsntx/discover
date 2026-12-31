@@ -1,14 +1,36 @@
 import 'dotenv/config';
 import express,{Request,Response,NextFunction} from 'express';
+import multer from 'multer';
+import {mkdirSync} from 'node:fs';
+import {extname} from 'node:path';
+import {createServer} from 'node:http';
+import {WebSocketServer,WebSocket} from 'ws';
 import cors from 'cors';
 import mongoose,{Schema,Types} from 'mongoose';
 import {randomBytes,scrypt as scryptCallback,timingSafeEqual,createHash} from 'node:crypto';
 import {promisify} from 'node:util';
 const scrypt=promisify(scryptCallback);
 const app=express();
+const uploadDir=process.env.DISCOVER_UPLOAD_DIR||'/srv/acis-data/discover/uploads';
+mkdirSync(uploadDir,{recursive:true});
+const upload=multer({
+  storage:multer.diskStorage({
+    destination:(_req,_file,cb)=>cb(null,uploadDir),
+    filename:(_req,file,cb)=>{
+      const extensions:Record<string,string>={'image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp'};
+      cb(null,randomBytes(16).toString('hex')+(extensions[file.mimetype]||extname(file.originalname).toLowerCase()));
+    }
+  }),
+  limits:{fileSize:5*1024*1024},
+  fileFilter:(_req,file,cb)=>{
+    if(['image/jpeg','image/png','image/webp'].includes(file.mimetype)) cb(null,true);
+    else cb(new Error('Only JPG, PNG and WebP images are allowed'));
+  }
+});
+app.use('/api/uploads',express.static(uploadDir,{maxAge:'7d',immutable:true}));
 app.use(cors());
 app.use(express.json({limit:'1mb'}));
-const UserSchema=new Schema({email:{type:String,unique:true,sparse:true,lowercase:true,trim:true},phone:{type:String,unique:true,sparse:true,trim:true},passwordHash:{type:String,required:true},profile:{displayName:{type:String,default:''},avatarUrl:{type:String,default:''},country:{type:String,default:''},language:{type:String,default:''},bio:{type:String,default:''},level:{type:String,default:'Lv1'},isComplete:{type:Boolean,default:false}},isActive:{type:Boolean,default:true}},{timestamps:true});
+const UserSchema=new Schema({email:{type:String,unique:true,sparse:true,lowercase:true,trim:true},phone:{type:String,unique:true,sparse:true,trim:true},passwordHash:{type:String,required:true},profile:{displayName:{type:String,default:''},avatarUrl:{type:String,default:''},gender:{type:String,enum:['male','female','other'],default:'other'},country:{type:String,default:''},language:{type:String,default:''},bio:{type:String,default:''},level:{type:String,default:'Lv1'},isComplete:{type:Boolean,default:false}},isActive:{type:Boolean,default:true}},{timestamps:true});
 const SessionSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},tokenHash:{type:String,required:true,unique:true},expiresAt:{type:Date,required:true,expires:0}},{timestamps:true});
 const User=mongoose.model('User',UserSchema);
 const Session=mongoose.model('Session',SessionSchema);
@@ -18,14 +40,302 @@ async function hashPassword(password:string){const salt=randomBytes(16).toString
 async function verifyPassword(password:string,stored:string){const [salt,keyHex]=stored.split(':');if(!salt||!keyHex)return false;const actual=await scrypt(password,salt,64) as Buffer;const expected=Buffer.from(keyHex,'hex');return actual.length===expected.length&&timingSafeEqual(actual,expected);}
 async function issueSession(userId:Types.ObjectId){const token=randomBytes(32).toString('hex');await Session.create({userId,tokenHash:tokenHash(token),expiresAt:new Date(Date.now()+30*24*60*60*1000)});return token;}
 async function auth(req:AuthedRequest,res:Response,next:NextFunction){try{const value=req.headers.authorization||'';const token=value.startsWith('Bearer ')?value.slice(7):'';if(!token)return res.status(401).json({error:'Sign in required'});const session=await Session.findOne({tokenHash:tokenHash(token),expiresAt:{$gt:new Date()}});if(!session)return res.status(401).json({error:'Session expired'});req.userId=session.userId;next();}catch{return res.status(500).json({error:'Authentication failed'});}}
-function publicProfile(user:any){return {id:String(user._id),displayName:user.profile.displayName,avatarUrl:user.profile.avatarUrl,country:user.profile.country,language:user.profile.language,bio:user.profile.bio,level:user.profile.level,isOnline:false,isLive:false};}
+function publicProfile(user:any){return {id:String(user._id),displayName:user.profile.displayName,avatarUrl:user.profile.avatarUrl,gender:user.profile.gender||'other',country:user.profile.country,language:user.profile.language,bio:user.profile.bio,level:user.profile.level,isOnline:false,isLive:false};}
 app.get('/api/health',(_req,res)=>res.json({status:'ok',service:'discover-api',database:mongoose.connection.readyState===1?'connected':'not-connected'}));
 app.post('/api/auth/register',async(req,res)=>{try{const email=String(req.body.email||'').trim().toLowerCase();const phone=String(req.body.phone||'').trim();const password=String(req.body.password||'');if(!email&&!phone)return res.status(400).json({error:'Email or phone is required'});if(password.length<8)return res.status(400).json({error:'Password must be at least 8 characters'});const exists=await User.findOne(email?{email}:{phone});if(exists)return res.status(409).json({error:'Account already exists'});const user=await User.create({email:email||undefined,phone:phone||undefined,passwordHash:await hashPassword(password)});const token=await issueSession(user._id);return res.status(201).json({token,user:publicProfile(user)});}catch(error:any){if(error?.code===11000)return res.status(409).json({error:'Account already exists'});return res.status(500).json({error:'Could not create account'});}});
 app.post('/api/auth/login',async(req,res)=>{try{const identity=String(req.body.identity||'').trim().toLowerCase();const password=String(req.body.password||'');if(!identity||!password)return res.status(400).json({error:'Enter your email/phone and password'});const user=await User.findOne({$or:[{email:identity},{phone:identity}]});if(!user||!await verifyPassword(password,user.passwordHash))return res.status(401).json({error:'Incorrect login details'});const token=await issueSession(user._id);return res.json({token,user:publicProfile(user)});}catch{return res.status(500).json({error:'Could not sign in'});}});
 app.get('/api/auth/me',auth,async(req:AuthedRequest,res)=>{const user=await User.findById(req.userId);if(!user)return res.status(404).json({error:'Account not found'});res.json({user:publicProfile(user)});});
-app.patch('/api/profile',auth,async(req:AuthedRequest,res)=>{const displayName=String(req.body.displayName||'').trim();const country=String(req.body.country||'').trim();const language=String(req.body.language||'').trim();const bio=String(req.body.bio||'').trim();const avatarUrl=String(req.body.avatarUrl||'').trim();if(displayName.length<2||displayName.length>50)return res.status(400).json({error:'Name must be 2–50 characters'});if(bio.length>300)return res.status(400).json({error:'Bio must be 300 characters or less'});if(avatarUrl&&!/^https:\/\//i.test(avatarUrl))return res.status(400).json({error:'Profile image must use HTTPS'});const user=await User.findByIdAndUpdate(req.userId,{$set:{'profile.displayName':displayName,'profile.country':country,'profile.language':language,'profile.bio':bio,'profile.avatarUrl':avatarUrl,'profile.isComplete':true}},{new:true});if(!user)return res.status(404).json({error:'Account not found'});res.json({user:publicProfile(user)});});
+app.post('/api/profile/avatar',auth,(req,res,next)=>{
+  upload.single('avatar')(req,res,(error:any)=>{
+    if(error)return res.status(400).json({error:error.message||'Image upload failed'});
+    next();
+  });
+},async(req:AuthedRequest,res)=>{
+  if(!req.file)return res.status(400).json({error:'Choose an image first'});
+  const avatarUrl='/api/uploads/'+req.file.filename;
+  const user=await User.findByIdAndUpdate(req.userId,{$set:{'profile.avatarUrl':avatarUrl}},{new:true});
+  if(!user)return res.status(404).json({error:'Account not found'});
+  res.json({avatarUrl,user:publicProfile(user)});
+});
+
+app.patch('/api/profile',auth,async(req:AuthedRequest,res)=>{const displayName=String(req.body.displayName||'').trim();const country=String(req.body.country||'').trim();const language=String(req.body.language||'').trim();const bio=String(req.body.bio||'').trim();const avatarUrl=String(req.body.avatarUrl||'').trim();const gender=String(req.body.gender||'other').trim().toLowerCase();if(displayName.length<2||displayName.length>50)return res.status(400).json({error:'Name must be 2–50 characters'});if(bio.length>300)return res.status(400).json({error:'Bio must be 300 characters or less'});if(!['male','female','other'].includes(gender))return res.status(400).json({error:'Choose a valid gender'});if(avatarUrl&&!(/^https:\/\//i.test(avatarUrl)||/^\/api\/uploads\/[a-f0-9]{32}\.(?:jpg|png|webp)$/i.test(avatarUrl)))return res.status(400).json({error:'Profile image must be an uploaded image or HTTPS URL'});const user=await User.findByIdAndUpdate(req.userId,{$set:{'profile.displayName':displayName,'profile.country':country,'profile.language':language,'profile.bio':bio,'profile.avatarUrl':avatarUrl,'profile.gender':gender,'profile.isComplete':true}},{new:true});if(!user)return res.status(404).json({error:'Account not found'});res.json({user:publicProfile(user)});});
 app.get('/api/discover/profiles',async(req,res)=>{const limit=Math.min(Math.max(Number(req.query.limit)||30,1),60);const users=await User.find({'profile.isComplete':true,isActive:true}).sort({createdAt:-1}).limit(limit).select('profile createdAt');res.json({profiles:users.map(publicProfile)});});
 app.get('/api/profiles/:id',async(req,res)=>{if(!Types.ObjectId.isValid(req.params.id))return res.status(400).json({error:'Invalid profile id'});const user=await User.findOne({_id:req.params.id,'profile.isComplete':true,isActive:true}).select('profile');if(!user)return res.status(404).json({error:'Profile not found'});res.json({profile:publicProfile(user)});});
+
+// Chat messages are deliberately stored in RAM only. No MongoDB chat model exists.
+type ChatMessage = {
+  id: string;
+  from: string;
+  to: string;
+  text: string;
+  sentAt: number;
+  seenAt: number | null;
+};
+
+const chatMessages = new Map<string, ChatMessage[]>();
+const socketsByUser = new Map<string, Set<WebSocket>>();
+const socketUsers = new WeakMap<WebSocket, string>();
+const MAX_MESSAGES_TOTAL = 20000;
+const MAX_MESSAGES_PER_CONVERSATION = 500;
+const MESSAGE_TTL_MS = 24 * 60 * 60 * 1000;
+
+function conversationKey(a: string, b: string) {
+  return [a, b].sort().join(':');
+}
+
+function sendSocket(ws: WebSocket, data: unknown) {
+  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
+}
+
+function sendUser(userId: string, data: unknown) {
+  for (const ws of socketsByUser.get(userId) || []) sendSocket(ws, data);
+}
+
+function cleanupExpiredMessages() {
+  const now = Date.now();
+  for (const [key, messages] of chatMessages) {
+    const remaining = messages.filter(m => m.seenAt === null || now < m.seenAt + MESSAGE_TTL_MS);
+    if (remaining.length) chatMessages.set(key, remaining);
+    else chatMessages.delete(key);
+  }
+}
+
+setInterval(cleanupExpiredMessages, 60_000).unref();
+
+function totalChatMessages() {
+  let total = 0;
+  for (const messages of chatMessages.values()) total += messages.length;
+  return total;
+}
+
+function allMessagesFor(userId: string) {
+  cleanupExpiredMessages();
+  const result: ChatMessage[] = [];
+  for (const messages of chatMessages.values()) {
+    for (const message of messages) {
+      if (message.from === userId || message.to === userId) result.push(message);
+    }
+  }
+  return result.sort((a, b) => a.sentAt - b.sentAt);
+}
+
+const httpServer = createServer(app);
+const chatWss = new WebSocketServer({noServer: true});
+
+httpServer.on('upgrade', (request, socket, head) => {
+  let pathname = '';
+  try {
+    pathname = new URL(request.url || '/', 'http://localhost').pathname;
+  } catch {
+    socket.destroy();
+    return;
+  }
+  if (pathname !== '/api/chat') {
+    socket.destroy();
+    return;
+  }
+  chatWss.handleUpgrade(request, socket, head, ws => {
+    chatWss.emit('connection', ws, request);
+  });
+});
+
+chatWss.on('connection', ws => {
+  let userId = '';
+  let authenticated = false;
+  let messageCount = 0;
+  let windowStart = Date.now();
+
+  const authTimeout = setTimeout(() => {
+    if (!authenticated) ws.close(4401, 'Authentication required');
+  }, 10000);
+
+  ws.on('message', async raw => {
+    try {
+      const data = JSON.parse(raw.toString());
+
+      if (!authenticated) {
+        if (data.type !== 'auth' || typeof data.token !== 'string' || data.token.length > 256) {
+          ws.close(4401, 'Invalid authentication');
+          return;
+        }
+        const session = await Session.findOne({
+          tokenHash: tokenHash(data.token),
+          expiresAt: {$gt: new Date()}
+        }).select('userId');
+
+        if (!session) {
+          ws.close(4401, 'Session expired');
+          return;
+        }
+
+        const account = await User.findById(session.userId).select('_id isActive');
+        if (!account || !account.isActive) {
+          ws.close(4403, 'Account unavailable');
+          return;
+        }
+
+        authenticated = true;
+        userId = String(session.userId);
+        clearTimeout(authTimeout);
+
+        if (!socketsByUser.has(userId)) socketsByUser.set(userId, new Set());
+        socketsByUser.get(userId)!.add(ws);
+
+        sendSocket(ws, {type: 'ready', userId});
+        sendSocket(ws, {type: 'history', messages: allMessagesFor(userId)});
+        return;
+      }
+
+      if (data.type === 'open') {
+        const peerId = String(data.peerId || '');
+
+        if (!Types.ObjectId.isValid(peerId) || peerId === userId) {
+          sendSocket(ws, {type: 'error', error: 'Invalid conversation'});
+          return;
+        }
+
+        const peer = await User.findOne({
+          _id: peerId,
+          isActive: true,
+          'profile.isComplete': true
+        }).select('_id');
+
+        if (!peer) {
+          sendSocket(ws, {type: 'error', error: 'Profile not found'});
+          return;
+        }
+
+        cleanupExpiredMessages();
+
+        const key = conversationKey(userId, peerId);
+        const messages = chatMessages.get(key) || [];
+        const now = Date.now();
+
+        for (const message of messages) {
+          if (message.to === userId && message.seenAt === null) {
+            message.seenAt = now;
+            const event = {
+              type: 'seen',
+              messageId: message.id,
+              seenAt: message.seenAt
+            };
+            sendUser(message.from, event);
+            sendUser(message.to, event);
+          }
+        }
+
+        sendSocket(ws, {
+          type: 'conversation',
+          peerId,
+          messages
+        });
+        return;
+      }
+
+      if (data.type === 'send') {
+        const now = Date.now();
+        if (now - windowStart >= 60000) {
+          windowStart = now;
+          messageCount = 0;
+        }
+        messageCount++;
+        if (messageCount > 60) {
+          sendSocket(ws, {type: 'error', error: 'Message rate limit reached. Try again shortly.'});
+          return;
+        }
+
+        const to = String(data.to || '');
+        const text = typeof data.text === 'string' ? data.text.trim() : '';
+
+        if (!Types.ObjectId.isValid(to) || to === userId) {
+          sendSocket(ws, {type: 'error', error: 'Invalid recipient'});
+          return;
+        }
+        if (!text || text.length > 2000) {
+          sendSocket(ws, {type: 'error', error: 'Message must be 1–2000 characters'});
+          return;
+        }
+
+        const recipient = await User.findOne({
+          _id: to,
+          isActive: true,
+          'profile.isComplete': true
+        }).select('_id');
+
+        if (!recipient) {
+          sendSocket(ws, {type: 'error', error: 'Recipient not found'});
+          return;
+        }
+
+        cleanupExpiredMessages();
+        const key = conversationKey(userId, to);
+        const conversation = chatMessages.get(key) || [];
+
+        if (totalChatMessages() >= MAX_MESSAGES_TOTAL ||
+            conversation.length >= MAX_MESSAGES_PER_CONVERSATION) {
+          sendSocket(ws, {type: 'error', error: 'Chat is temporarily full. Try again later.'});
+          return;
+        }
+
+        const message: ChatMessage = {
+          id: randomBytes(16).toString('hex'),
+          from: userId,
+          to,
+          text,
+          sentAt: now,
+          seenAt: null
+        };
+
+        conversation.push(message);
+        chatMessages.set(key, conversation);
+
+        sendUser(userId, {type: 'message', message});
+        sendUser(to, {type: 'message', message});
+        return;
+      }
+
+      if (data.type === 'seen' && typeof data.messageId === 'string') {
+        cleanupExpiredMessages();
+        for (const [key, messages] of chatMessages) {
+          const message = messages.find(m => m.id === data.messageId);
+          if (message && message.to === userId && message.seenAt === null) {
+            message.seenAt = Date.now();
+            const event = {
+              type: 'seen',
+              messageId: message.id,
+              seenAt: message.seenAt
+            };
+            sendUser(message.from, event);
+            sendUser(message.to, event);
+            break;
+          }
+        }
+      }
+    } catch {
+      sendSocket(ws, {type: 'error', error: 'Invalid chat request'});
+    }
+  });
+
+  ws.on('close', () => {
+    clearTimeout(authTimeout);
+    if (!userId) return;
+    const sockets = socketsByUser.get(userId);
+    sockets?.delete(ws);
+    if (sockets?.size === 0) socketsByUser.delete(userId);
+  });
+});
+
 const port=Number(process.env.PORT||5000);
-async function start(){const uri=process.env.MONGODB_URI;if(!uri){console.error('MONGODB_URI is required');process.exit(1);}try{await mongoose.connect(uri);console.log('MongoDB connected');app.listen(port,'0.0.0.0',()=>console.log(`discover API listening on ${port}`));}catch(error){console.error('MongoDB connection failed:',error);process.exit(1);}}
+async function start(){
+  const uri=process.env.MONGODB_URI;
+  if(!uri){console.error('MONGODB_URI is required');process.exit(1);}
+  try{
+    await mongoose.connect(uri);
+    console.log('MongoDB connected');
+    httpServer.listen(port,'0.0.0.0',()=>console.log(`discover API and chat listening on ${port}`));
+  }catch(error){
+    console.error('MongoDB connection failed:',error);
+    process.exit(1);
+  }
+}
 start();

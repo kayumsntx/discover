@@ -1,30 +1,242 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
+import countries from 'i18n-iso-countries';
+import enLocale from 'i18n-iso-countries/langs/en.json';
 import {Compass,Shuffle,MessageCircle,Wallet,User,Search,Sun,Moon,Phone,Video,ArrowLeft,LogOut,Radio,Camera} from 'lucide-react';
-type Profile={id:string;displayName:string;avatarUrl:string;country:string;language:string;bio:string;level:string;isOnline:boolean;isLive:boolean};
+type Profile={id:string;displayName:string;avatarUrl:string;gender:'male'|'female'|'other';country:string;language:string;bio:string;level:string;isOnline:boolean;isLive:boolean};
+type ChatMessage={id:string;from:string;to:string;text:string;sentAt:number;seenAt:number|null};
 const API='/api';
+countries.registerLocale(enLocale);
+const COUNTRY_OPTIONS=Object.keys(countries.getAlpha2Codes())
+ .map(code=>({code,name:countries.getName(code,'en')||code}))
+ .sort((a,b)=>a.name.localeCompare(b.name));
+function countryCode(value?:string){
+ if(!value)return '';
+ const v=value.trim();
+ const byCode=COUNTRY_OPTIONS.find(c=>c.code===v.toUpperCase());
+ if(byCode)return byCode.code;
+ return COUNTRY_OPTIONS.find(c=>c.name.toLowerCase()===v.toLowerCase())?.code||'';
+}
+function countryLabel(value?:string){
+ if(!value)return 'Not set';
+ const item=COUNTRY_OPTIONS.find(c=>c.code===value.toUpperCase())||
+  COUNTRY_OPTIONS.find(c=>c.name.toLowerCase()===value.toLowerCase());
+ if(!item)return value;
+ const flag=String.fromCodePoint(...[...item.code].map(ch=>127397+ch.charCodeAt(0)));
+ return `${flag} ${item.name}`;
+}
 export default function App(){
  const [page,setPage]=useState('Discover'),[dark,setDark]=useState(true),[query,setQuery]=useState('');
  const [token,setToken]=useState(()=>localStorage.getItem('discover_token')||''),[me,setMe]=useState<Profile|null>(null),[profiles,setProfiles]=useState<Profile[]>([]);
  const [mode,setMode]=useState<'login'|'register'>('register'),[identity,setIdentity]=useState(''),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
- const [name,setName]=useState(''),[country,setCountry]=useState(''),[language,setLanguage]=useState('English'),[bio,setBio]=useState(''),[avatar,setAvatar]=useState(''),[selected,setSelected]=useState<Profile|null>(null),[chat,setChat]=useState<Profile|null>(null),[live,setLive]=useState<Profile|null>(null);
+ const [name,setName]=useState(''),[country,setCountry]=useState(''),[language,setLanguage]=useState('English'),[bio,setBio]=useState(''),[gender,setGender]=useState('other'),[avatarFile,setAvatarFile]=useState<File|null>(null),[avatarPreview,setAvatarPreview]=useState(''),[selected,setSelected]=useState<Profile|null>(null),[chat,setChat]=useState<Profile|null>(null),[live,setLive]=useState<Profile|null>(null);
+ const [chatMessages,setChatMessages]=useState<ChatMessage[]>([]);
+ const [chatDraft,setChatDraft]=useState('');
+ const [chatConnected,setChatConnected]=useState(false);
+ const [chatError,setChatError]=useState('');
+ const [peerProfiles,setPeerProfiles]=useState<Record<string,Profile>>({});
+ const [clock,setClock]=useState(Date.now());
+ const chatSocket=useRef<WebSocket|null>(null);
  const headers={ 'Content-Type':'application/json', ...(token?{Authorization:'Bearer '+token}:{}) };
  async function loadMe(t:string){try{const r=await fetch(API+'/auth/me',{headers:{Authorization:'Bearer '+t}});if(!r.ok)throw new Error('Session expired');const d=await r.json();setMe(d.user);if(!d.user.displayName)setPage('Me');}catch{localStorage.removeItem('discover_token');setToken('');setMe(null);}}
  async function loadProfiles(){try{const r=await fetch(API+'/discover/profiles');if(r.ok){const d=await r.json();setProfiles(d.profiles||[]);}}catch{setError('Could not load profiles. Check the API connection.');}}
  useEffect(()=>{if(token)loadMe(token);},[]);
+ useEffect(()=>{
+  if(!me)return;
+  setName(me.displayName||'');
+  setCountry(countryCode(me.country));
+  setLanguage(me.language||'English');
+  setBio(me.bio||'');
+  setGender(me.gender||'other');
+ },[me]);
  useEffect(()=>{if(page==='Discover')loadProfiles();},[page]);
+ useEffect(()=>{
+  if(!avatarFile){setAvatarPreview('');return;}
+  const url=URL.createObjectURL(avatarFile);
+  setAvatarPreview(url);
+  return ()=>URL.revokeObjectURL(url);
+ },[avatarFile]);
+ useEffect(()=>{
+  if(!token)return;
+  const scheme=location.protocol==='https:'?'wss':'ws';
+  const ws=new WebSocket(`${scheme}://${location.host}/api/chat`);
+  chatSocket.current=ws;
+
+  ws.onopen=()=>ws.send(JSON.stringify({type:'auth',token}));
+
+  ws.onmessage=event=>{
+   try{
+    const data=JSON.parse(event.data);
+
+    if(data.type==='ready'){
+     setChatConnected(true);
+     setChatError('');
+    }else if(data.type==='history'){
+     setChatMessages(Array.isArray(data.messages)?data.messages:[]);
+    }else if(data.type==='message'&&data.message){
+     setChatMessages(old=>old.some(m=>m.id===data.message.id)
+      ?old.map(m=>m.id===data.message.id?data.message:m)
+      :[...old,data.message].sort((a,b)=>a.sentAt-b.sentAt));
+    }else if(data.type==='conversation'){
+     setChatMessages(old=>{
+      const others=old.filter(m=>
+       m.from!==data.peerId&&m.to!==data.peerId
+      );
+      return [...others,...(Array.isArray(data.messages)?data.messages:[])]
+       .sort((a,b)=>a.sentAt-b.sentAt);
+     });
+    }else if(data.type==='seen'){
+     setChatMessages(old=>old.map(m=>
+      m.id===data.messageId?{...m,seenAt:data.seenAt}:m
+     ));
+    }else if(data.type==='error'){
+     setChatError(data.error||'Chat connection error');
+    }
+   }catch{
+    setChatError('Could not read a chat update.');
+   }
+  };
+
+  ws.onclose=()=>{
+   setChatConnected(false);
+   if(chatSocket.current===ws)chatSocket.current=null;
+  };
+  ws.onerror=()=>setChatError('Chat connection failed. Please refresh and try again.');
+
+  return()=>{
+   ws.close();
+   if(chatSocket.current===ws)chatSocket.current=null;
+   setChatConnected(false);
+  };
+ },[token]);
+
+ useEffect(()=>{
+  if(page==='Chat'&&chat&&chatConnected&&chatSocket.current?.readyState===WebSocket.OPEN){
+   chatSocket.current.send(JSON.stringify({type:'open',peerId:chat.id}));
+  }
+ },[page,chat,chatConnected]);
+
+ useEffect(()=>{
+  const ids=Array.from(new Set(
+   chatMessages.map(m=>m.from===me?.id?m.to:m.from)
+  )).filter(id=>id&&id!==me?.id&&!peerProfiles[id]);
+
+  ids.forEach(async id=>{
+   try{
+    const r=await fetch(API+'/profiles/'+id,{headers});
+    if(r.ok){
+     const d=await r.json();
+     if(d.profile)setPeerProfiles(old=>({...old,[id]:d.profile}));
+    }
+   }catch{}
+  });
+ },[chatMessages,me?.id,token]);
+
+ useEffect(()=>{
+  const timer=window.setInterval(()=>setClock(Date.now()),30000);
+  return()=>window.clearInterval(timer);
+ },[]);
+
+ function sendChat(e:React.FormEvent){
+  e.preventDefault();
+  const text=chatDraft.trim();
+  if(!text||!chat||!chatSocket.current||chatSocket.current.readyState!==WebSocket.OPEN)return;
+  chatSocket.current.send(JSON.stringify({type:'send',to:chat.id,text}));
+  setChatDraft('');
+  setChatError('');
+ }
+
+ function openChat(profile:Profile){
+  setPeerProfiles(old=>({...old,[profile.id]:profile}));
+  setChat(profile);
+  setChatDraft('');
+  setChatError('');
+  setPage('Chat');
+  setSelected(null);
+ }
+
+ const chatPeerIds=Array.from(new Set(
+  chatMessages.map(m=>m.from===me?.id?m.to:m.from)
+ )).filter(id=>id&&id!==me?.id);
+
+ const chatPeers=chatPeerIds.map(id=>({
+  profile:peerProfiles[id]||profiles.find(p=>p.id===id),
+  last:chatMessages.filter(m=>m.from===id||m.to===id)
+   .sort((a,b)=>b.sentAt-a.sentAt)[0]
+ })).filter(x=>x.profile&&x.last)
+   .sort((a,b)=>b.last!.sentAt-a.last!.sentAt);
+
  async function submitAuth(e:React.FormEvent){e.preventDefault();setBusy(true);setError('');try{const r=await fetch(API+'/auth/'+(mode==='register'?'register':'login'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(mode==='register'?{email,password}:{identity,password})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Request failed');localStorage.setItem('discover_token',d.token);setToken(d.token);setMe(d.user);if(d.user.displayName)setPage('Discover');else setPage('Me');}catch(e){setError(e instanceof Error?e.message:'Something went wrong');}finally{setBusy(false);}}
- async function saveProfile(e:React.FormEvent){e.preventDefault();setBusy(true);setError('');try{const r=await fetch(API+'/profile',{method:'PATCH',headers,body:JSON.stringify({displayName:name,country,language,bio,avatarUrl:avatar})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not save profile');setMe(d.user);setPage('Discover');await loadProfiles();}catch(e){setError(e instanceof Error?e.message:'Could not save profile');}finally{setBusy(false);}}
+ async function saveProfile(e:React.FormEvent){e.preventDefault();setBusy(true);setError('');try{
+  let avatarUrl=me?.avatarUrl||'';
+  if(avatarFile){
+   const form=new FormData();form.append('avatar',avatarFile);
+   const uploadResponse=await fetch(API+'/profile/avatar',{method:'POST',headers:token?{Authorization:'Bearer '+token}:{},body:form});
+   const uploadData=await uploadResponse.json();
+   if(!uploadResponse.ok)throw new Error(uploadData.error||'Could not upload profile photo');
+   avatarUrl=uploadData.avatarUrl;
+  }
+  const r=await fetch(API+'/profile',{method:'PATCH',headers,body:JSON.stringify({displayName:name,country,language,bio,gender,avatarUrl})});
+  const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not save profile');
+  setMe(d.user);setAvatarFile(null);setPage('Discover');await loadProfiles();
+ }catch(e){setError(e instanceof Error?e.message:'Could not save profile');}finally{setBusy(false);}}
  function signOut(){localStorage.removeItem('discover_token');setToken('');setMe(null);setPage('Discover');setMode('login');}
  const filtered=profiles.filter(p=>(p.displayName+' '+p.country+' '+p.language).toLowerCase().includes(query.toLowerCase()));
  const nav=[['Discover',Compass],['Randoms',Shuffle],['Chat',MessageCircle],['Live',Radio],['Wallet',Wallet],['Me',User]] as const;
- const profileCard=(p:Profile)=><button className="person-card" key={p.id} onClick={()=>{setSelected(p);setPage('Discover')}}><div className="person-photo">{p.avatarUrl?<img src={p.avatarUrl} alt={p.displayName}/>:<div className="avatar-fallback">{p.displayName?.[0]||'?'}</div>}<span className="photo-name">{p.displayName}<b>{p.language}</b><small>🌐 {p.country}　<span className="level">{p.level}</span></small></span>{p.isLive&&<span className="live-tag">● LIVE</span>}</div><div className="person-meta"><b>{p.displayName}</b><span>{p.isOnline?'Online':'Discover member'} · {p.country}</span></div></button>;
+ const genderAvatar=(g?:string)=><div className={'avatar-fallback gender-'+(g||'other')}><span>{g==='male'?'♂':g==='female'?'♀':'●'}</span></div>;
+ const profileCard=(p:Profile)=><button className="person-card" key={p.id} onClick={()=>{setSelected(p);setPage('Discover')}}><div className="person-photo">{p.avatarUrl?<img src={p.avatarUrl} alt={p.displayName}/>:genderAvatar(p.gender)}<span className="photo-name">{p.displayName}<b>{p.language}</b><small>🌐 {countryLabel(p.country)}　<span className="level">{p.level}</span></small></span>{p.isLive&&<span className="live-tag">● LIVE</span>}</div><div className="person-meta"><b>{p.displayName}</b>{p.bio&&<small className="person-bio">{p.bio}</small>}<span>{p.isOnline?'Online':'Discover member'} · {countryLabel(p.country)}</span></div></button>;
  return <main className={dark?'app dark':'app'}><aside className="sidebar"><div className="brand"><span className="brandmark">d.</span><b>discover</b></div><p className="muted label">MENU</p>{nav.map(([n,I])=><button className={page===n?'nav active':'nav'} onClick={()=>{setPage(n);setSelected(null);setLive(null)}} key={n}><I size={18}/>{n}</button>)}<div className="sidebottom"><button className="nav" onClick={()=>setDark(!dark)}>{dark?<Sun size={18}/>:<Moon size={18}/>} {dark?'Light mode':'Dark mode'}</button><small>discover · early access</small></div></aside><section className="content"><header><div><p className="eyebrow">YOUR SPACE TO EXPLORE</p><h1>{selected?'Profile':live?'Live room':page}</h1></div><button className="theme" onClick={()=>setDark(!dark)}>{dark?<Sun/>:<Moon/>}</button></header>
  {!token&&<div className="auth-card"><div className="auth-mark">d.</div><h2>{mode==='register'?'Create your account':'Welcome back'}</h2><p>Join discover and meet people around the world.</p><form onSubmit={submitAuth}>{mode==='register'?<input type="email" required placeholder="Email address" value={email} onChange={e=>setEmail(e.target.value)}/>:<input required placeholder="Email or phone" value={identity} onChange={e=>setIdentity(e.target.value)}/>}<input type="password" minLength={8} required placeholder="Password (at least 8 characters)" value={password} onChange={e=>setPassword(e.target.value)}/>{error&&<p className="form-error">{error}</p>}<button className="primary full" disabled={busy}>{busy?'Please wait...':mode==='register'?'Create account':'Sign in'}</button></form><button className="text-button" onClick={()=>{setMode(mode==='register'?'login':'register');setError('')}}>{mode==='register'?'Already have an account? Sign in':'New to discover? Create an account'}</button></div>}
- {token&&page==='Me'&&<div className="profile-form"><div className="eyebrow">YOUR PUBLIC PROFILE</div><h2>{me?.displayName?'Edit your profile':'Create your profile'}</h2><p>Complete your details so other people can discover you.</p><form onSubmit={saveProfile}><label>Display name</label><input required minLength={2} maxLength={50} value={name||me?.displayName||''} onChange={e=>setName(e.target.value)} placeholder="Your name"/><label>Profile photo URL (HTTPS)</label><input value={avatar||me?.avatarUrl||''} onChange={e=>setAvatar(e.target.value)} placeholder="https://..."/><label>Country</label><input required value={country||me?.country||''} onChange={e=>setCountry(e.target.value)} placeholder="Your country"/><label>Language</label><input required value={language||me?.language||'English'} onChange={e=>setLanguage(e.target.value)} placeholder="English, Bangla..."/><label>About you</label><textarea maxLength={300} value={bio||me?.bio||''} onChange={e=>setBio(e.target.value)} placeholder="Tell people about yourself"/>{error&&<p className="form-error">{error}</p>}<button className="primary full" disabled={busy}>{busy?'Saving...':'Save profile'}</button></form><button className="text-button" onClick={signOut}><LogOut size={15}/> Sign out</button></div>}
+ {token&&page==='Me'&&<div className="profile-form"><div className="eyebrow">YOUR PUBLIC PROFILE</div><h2>{me?.displayName?'Edit your profile':'Create your profile'}</h2><p>Complete your details so other people can discover you.</p><form onSubmit={saveProfile}><label>Display name</label><input required minLength={2} maxLength={50} value={name} onChange={e=>setName(e.target.value)} placeholder="Your name"/><label>Profile photo</label><input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>setAvatarFile(e.target.files?.[0]||null)}/><small className="upload-hint">JPG, PNG or WebP · Maximum 5 MB</small>{(avatarPreview||me?.avatarUrl)&&<img className="avatar-preview" src={avatarPreview||me?.avatarUrl} alt="Profile preview"/>}<label>Gender</label><select value={gender} onChange={e=>setGender(e.target.value)}><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option></select><label>Country</label><select required value={country} onChange={e=>setCountry(e.target.value)}>
+<option value="">Select your country</option>
+{COUNTRY_OPTIONS.map(c=><option key={c.code} value={c.code}>{countryLabel(c.code)} ({c.code})</option>)}
+</select><label>Language</label><input required value={language} onChange={e=>setLanguage(e.target.value)} placeholder="English, Bangla..."/><label>About you</label><textarea maxLength={300} value={bio} onChange={e=>setBio(e.target.value)} placeholder="Tell people about yourself"/>{error&&<p className="form-error">{error}</p>}<button className="primary full" disabled={busy}>{busy?'Saving...':'Save profile'}</button></form><button className="text-button" onClick={signOut}><LogOut size={15}/> Sign out</button></div>}
  {token&&page==='Discover'&&!selected&&<><section className="hero"><div><span className="pill">✦ Meet people around the world</span><h2>Discover your<br/><em>next connection.</em></h2><p>Find people, start conversations and join live rooms.</p></div></section><div className="search"><Search size={18}/><input placeholder="Search people, countries or languages..." value={query} onChange={e=>setQuery(e.target.value)}/></div><div className="sectionhead"><div><p className="eyebrow">COMMUNITY</p><h2>Discover people</h2></div><span className="muted">{filtered.length} profiles</span></div><div className="people-grid">{filtered.map(profileCard)}</div>{!filtered.length&&<p className="muted">No profiles found yet. Complete your profile to appear here.</p>}</>}
- {token&&selected&&<div className="profile-view"><button className="back" onClick={()=>setSelected(null)}><ArrowLeft size={16}/> Back</button><div className="profile-cover">{selected.avatarUrl?<img src={selected.avatarUrl} alt={selected.displayName}/>:<div className="avatar-fallback">{selected.displayName[0]}</div>}<div className="profile-overlay"><h2>{selected.displayName}</h2><p>{selected.country} · {selected.level}</p></div></div><div className="profile-actions"><button className="primary" onClick={()=>{setChat(selected);setPage('Chat');setSelected(null)}}><MessageCircle size={16}/> Message</button><button className="secondary" disabled title="Calling will be enabled after phone verification"><Phone size={16}/> Call</button>{selected.isLive&&<button className="live-button" onClick={()=>setLive(selected)}><Video size={16}/> Join Live</button>}</div><div className="profile-info"><p>{selected.bio||'No bio yet.'}</p><div className="info-row"><span>Language</span><b>{selected.language}</b></div><div className="info-row"><span>Country</span><b>{selected.country}</b></div></div></div>}
+ {token&&selected&&<div className="profile-view"><button className="back" onClick={()=>setSelected(null)}><ArrowLeft size={16}/> Back</button><div className="profile-cover">{selected.avatarUrl?<img src={selected.avatarUrl} alt={selected.displayName}/>:genderAvatar(selected.gender)}<div className="profile-overlay"><h2>{selected.displayName}</h2><p>{countryLabel(selected.country)} · {selected.level}</p></div></div><div className="profile-actions"><button className="primary" onClick={()=>openChat(selected)}><MessageCircle size={16}/> Message</button><button className="secondary" disabled title="Calling will be enabled after phone verification"><Phone size={16}/> Call</button>{selected.isLive&&<button className="live-button" onClick={()=>setLive(selected)}><Video size={16}/> Join Live</button>}</div><div className="profile-info"><p>{selected.bio||'No bio yet.'}</p><div className="info-row"><span>Language</span><b>{selected.language}</b></div><div className="info-row"><span>Country</span><b>{countryLabel(selected.country)}</b></div></div></div>}
  {token&&page==='Randoms'&&<div className="empty"><h2>Random discovery</h2><p>Explore a random community profile.</p><button className="primary" onClick={()=>{if(profiles.length)setSelected(profiles[Math.floor(Math.random()*profiles.length)])}}>Find someone</button></div>}
- {token&&page==='Chat'&&<div className="empty"><MessageCircle/><h2>{chat?chat.displayName:'Your conversations'}</h2><p>Real-time messaging will be enabled in the next phase.</p></div>}
+ {token&&page==='Chat'&&!chat&&<div className="chat-inbox">
+ <div className="sectionhead">
+  <div><p className="eyebrow">PRIVATE MESSAGES</p><h2>Your conversations</h2></div>
+  <span className="muted">{chatPeers.length} chats</span>
+ </div>
+ {chatPeers.map(({profile,last})=><button className="chat-list" key={profile!.id} onClick={()=>openChat(profile!)}>
+  {profile!.avatarUrl?<img src={profile!.avatarUrl} alt=""/>:genderAvatar(profile!.gender)}
+  <div><b>{profile!.displayName}</b><small>{last!.from===me?.id?'You: ':''}{last!.text}</small></div>
+  <span>{last!.seenAt?'Seen':'Open chat'}</span>
+ </button>)}
+ {!chatPeers.length&&<div className="empty"><MessageCircle/><h2>No conversations yet</h2><p>Open a profile in Discover and tap Message to start chatting.</p></div>}
+ </div>}
+
+ {token&&page==='Chat'&&chat&&<div className="chatbox">
+  <div className="chathead">
+   <button className="back" onClick={()=>setChat(null)}><ArrowLeft size={16}/></button>
+   {chat.avatarUrl?<img src={chat.avatarUrl} alt=""/>:genderAvatar(chat.gender)}
+   <div><b>{chat.displayName}</b><small>{chatConnected?'Connected':'Connecting…'}</small></div>
+   <button className="text-button" onClick={()=>setChat(null)}>Back</button>
+  </div>
+  <div className="messages">
+   {chatMessages.filter(m=>
+    (m.from===me?.id&&m.to===chat.id)||
+    (m.to===me?.id&&m.from===chat.id)
+   ).map(m=><div className={'bubble '+(m.from===me?.id?'outgoing':'incoming')} key={m.id}>
+    <div>{m.text}</div>
+    <small>
+     {new Date(m.sentAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}
+     {m.from===me?.id&&<>{' · '}{m.seenAt
+      ?`Seen · deletes in ${Math.max(0,Math.ceil((m.seenAt+86400000-clock)/3600000))}h`
+      :'Sent · waiting to be seen'}</>}
+    </small>
+   </div>)}
+   {!chatMessages.some(m=>
+    (m.from===me?.id&&m.to===chat.id)||
+    (m.to===me?.id&&m.from===chat.id)
+   )&&<p className="muted">No messages yet. Say hello!</p>}
+  </div>
+  <form className="composer" onSubmit={sendChat}>
+   <input maxLength={2000} value={chatDraft} onChange={e=>setChatDraft(e.target.value)} placeholder="Write a message…" disabled={!chatConnected}/>
+   <button className="primary" disabled={!chatConnected||!chatDraft.trim()}>Send</button>
+  </form>
+  {chatError&&<p className="form-error">{chatError}</p>}
+ </div>}
  {token&&page==='Live'&&<div className="empty"><Radio/><h2>Live rooms</h2><p>Live streaming will appear here when streaming services are connected.</p></div>}
  {token&&page==='Wallet'&&<div className="wallet-panel"><h2>🪙 0 Coins</h2><p>Wallet and rewards will be enabled after secure ledger services are connected.</p></div>}
  </section></main>;
