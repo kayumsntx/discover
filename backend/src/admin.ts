@@ -7,7 +7,7 @@ const AdminSession=mongoose.models.DiscoverAdminSession||mongoose.model('Discove
   tokenHash:{type:String,required:true,unique:true},
   expiresAt:{type:Date,required:true,expires:0}
 },{timestamps:true}));
-const User=mongoose.models.User||mongoose.model('User',new Schema({}, {strict:false,collection:'users'}));
+function userModel(){return mongoose.models.User||mongoose.model('User',new Schema({}, {strict:false,collection:'users'}));}
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 function safeEqual(a:string,b:string){const x=Buffer.from(hash(a),'hex');const y=Buffer.from(hash(b),'hex');return timingSafeEqual(x,y);}
 type AdminRequest=Request&{adminAuthenticated?:boolean};
@@ -39,7 +39,7 @@ router.post('/logout',requireAdmin,async(req,res)=>{
 });
 router.get('/overview',requireAdmin,async(_req,res)=>{
   const [totalUsers,activeUsers,bannedUsers]=await Promise.all([
-    User.countDocuments({}),User.countDocuments({isActive:{$ne:false}}),User.countDocuments({isActive:false})
+    userModel().countDocuments({}),User.countDocuments({isActive:{$ne:false}}),User.countDocuments({isActive:false})
   ]);
   res.json({totalUsers,activeUsers,bannedUsers,modules:{advertisements:'planned',coins:'planned',agents:'planned',reports:'planned',liveModeration:'planned'}});
 });
@@ -49,7 +49,7 @@ router.get('/users',requireAdmin,async(req,res)=>{
   const filter:any={};
   if(q){const safe=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');filter.$or=[{email:{$regex:safe,$options:'i'}},{phone:{$regex:safe,$options:'i'}},{'profile.displayName':{$regex:safe,$options:'i'}}];}
   const [users,total]=await Promise.all([
-    User.find(filter).select('email phone profile isActive createdAt').sort({createdAt:-1}).skip((page-1)*25).limit(25).lean(),
+    userModel().find(filter).select('email phone profile isActive createdAt').sort({createdAt:-1}).skip((page-1)*25).limit(25).lean(),
     User.countDocuments(filter)
   ]);
   res.json({users:users.map((u:any)=>({id:String(u._id),email:u.email||'',phone:u.phone||'',displayName:u.profile?.displayName||'',avatarUrl:u.profile?.avatarUrl||'',isActive:u.isActive!==false,createdAt:u.createdAt||null})),total,page,pages:Math.max(1,Math.ceil(total/25))});
@@ -60,7 +60,7 @@ router.post('/users/:id/ban',requireAdmin,async(req,res)=>{
   if(minutes!==null&&(!Number.isFinite(minutes)||minutes<1||minutes>525600))return res.status(400).json({error:'Ban duration must be between 1 minute and 365 days, or null for permanent'});
   const reason=String(req.body.reason||'Admin moderation').trim().slice(0,500);
   const banUntil=minutes===null?null:new Date(Date.now()+minutes*60000);
-  const result=await User.updateOne({_id:req.params.id},{$set:{isActive:false,banUntil,banReason:reason}});
+  const result=await userModel().updateOne({_id:req.params.id},{$set:{isActive:false,banUntil,banReason:reason}});
   if(!result.matchedCount)return res.status(404).json({error:'User not found'});
   res.json({ok:true,banUntil,permanent:minutes===null});
 });
