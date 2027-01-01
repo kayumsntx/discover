@@ -434,6 +434,21 @@ router.put('/guest-settings',requireAdmin,async(req,res)=>{
 });
 
 
+router.get('/guest-users',requireAdmin,async(_req,res)=>{
+  try{
+    const User=userModel();
+    const guests:any[]=await User.find({accountType:'guest'}).select('profile isActive guestExpiresAt createdAt').sort({createdAt:-1}).limit(200).lean();
+    const Wallet=mongoose.models.DiscoverGuestWallet;
+    const ids=guests.map(user=>user._id);
+    const wallets:any[]=Wallet&&ids.length?await Wallet.find({userId:{$in:ids}}).select('userId balance').lean():[];
+    const balances=new Map(wallets.map(wallet=>[String(wallet.userId),Number(wallet.balance||0)]));
+    return res.json({guests:guests.map(user=>({id:String(user._id),displayName:user.profile?.displayName||'Guest',isActive:user.isActive!==false,expiresAt:user.guestExpiresAt||null,createdAt:user.createdAt||null,balance:balances.get(String(user._id))||0}))});
+  }catch(error){
+    console.error('[GUEST USERS LOAD ERROR]',error);
+    return res.status(500).json({error:'Could not load Guest accounts'});
+  }
+});
+
 router.post('/guest-wallets/:id/coins',requireAdmin,async(req,res)=>{
   const userId=String(req.params.id||'');
   if(!mongoose.Types.ObjectId.isValid(userId))return res.status(400).json({error:'Invalid Guest user id'});
