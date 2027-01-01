@@ -3,7 +3,8 @@ import countries from 'i18n-iso-countries';
 import enLocale from 'i18n-iso-countries/langs/en.json';
 import {Compass,Shuffle,MessageCircle,Wallet,User,Search,Sun,Moon,Phone,Video,ArrowLeft,LogOut,Radio,Camera} from 'lucide-react';
 type Profile={id:string;displayName:string;avatarUrl:string;gender:'male'|'female'|'other';country:string;language:string;bio:string;level:string;isOnline:boolean;isLive:boolean};
-type ChatMessage={id:string;from:string;to:string;text:string;sentAt:number;seenAt:number|null};\ntype CoinTransaction={_id:string;amount:number;balanceAfter:number;type:string;reason:string;source:string;createdAt:string};
+type ChatMessage={id:string;from:string;to:string;text:string;sentAt:number;seenAt:number|null};
+type CoinTransaction={_id:string;amount:number;balanceAfter:number;type:string;reason:string;source:string;createdAt:string};
 const API='/api';
 countries.registerLocale(enLocale);
 const COUNTRY_OPTIONS=Object.keys(countries.getAlpha2Codes())
@@ -34,7 +35,8 @@ export default function App(){
  const [chatConnected,setChatConnected]=useState(false);
  const [chatError,setChatError]=useState('');
  const [peerProfiles,setPeerProfiles]=useState<Record<string,Profile>>({});
- const [clock,setClock]=useState(Date.now());\n const [walletBalance,setWalletBalance]=useState(0),[walletTransactions,setWalletTransactions]=useState<CoinTransaction[]>([]),[walletLoading,setWalletLoading]=useState(false),[walletError,setWalletError]=useState('');
+ const [clock,setClock]=useState(Date.now());
+ const [walletBalance,setWalletBalance]=useState(0),[walletTransactions,setWalletTransactions]=useState<CoinTransaction[]>([]),[walletLoading,setWalletLoading]=useState(false),[walletError,setWalletError]=useState('');
  const chatSocket=useRef<WebSocket|null>(null);
  const headers={ 'Content-Type':'application/json', ...(token?{Authorization:'Bearer '+token}:{}) };
  async function loadMe(t:string){try{const r=await fetch(API+'/auth/me',{headers:{Authorization:'Bearer '+t}});if(!r.ok)throw new Error('Session expired');const d=await r.json();setMe(d.user);if(!d.user.displayName)setPage('Me');}catch{localStorage.removeItem('discover_token');setToken('');setMe(null);}}
