@@ -48,7 +48,7 @@ export default function App(){
  const chatSocket=useRef<WebSocket|null>(null);
  const headers={ 'Content-Type':'application/json', ...(token?{Authorization:'Bearer '+token}:{}) };
  async function loadMe(t:string){try{const r=await fetch(API+'/auth/me',{headers:{Authorization:'Bearer '+t}});if(!r.ok)throw new Error('Session expired');const d=await r.json();setMe(d.user);setAccountType(d.accountType==='guest'?'guest':'user');setGuestPermissions(d.guest?.permissions||{});setGuestUpgradeEnabled(d.guest?.upgradeEnabled===true);setGuestExpiresAt(d.accountType==='guest'?d.sessionExpiresAt||null:null);if(d.accountType==='guest'){const p=d.guest?.permissions||{};setPage(p.discover?'Discover':p.randoms?'Randoms':p.chat?'Chat':p.liveViewing?'Live':'Me');}else if(!d.user.displayName)setPage('Me');}catch{localStorage.removeItem('discover_token');setToken('');setMe(null);setAccountType('user');setGuestPermissions({});setGuestExpiresAt(null);}}
- async function loadProfiles(){if(!token||!guestCan('discover'))return;try{const r=await fetch(API+'/discover/profiles',{headers:{Authorization:'Bearer '+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not load profiles');setProfiles(d.profiles||[]);}catch(e){setError(e instanceof Error?e.message:'Could not load profiles. Check the API connection.');}}
+ async function loadProfiles(searchTerm=''){if(!token||!guestCan('discover'))return;try{const suffix=searchTerm.trim()?'?q='+encodeURIComponent(searchTerm.trim()):'';const r=await fetch(API+'/discover/profiles'+suffix,{headers:{Authorization:'Bearer '+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not load profiles');setProfiles(d.profiles||[]);}catch(e){setError(e instanceof Error?e.message:'Could not load profiles. Check the API connection.');}}
  useEffect(()=>{if(token)loadMe(token);},[]);
  useEffect(()=>{
   if(!me)return;
@@ -58,7 +58,7 @@ export default function App(){
   setBio(me.bio||'');
   setGender(me.gender||'other');
  },[me]);
- useEffect(()=>{if(token&&page==='Discover'&&guestCan('discover'))loadProfiles();},[page,token,accountType,guestPermissions]);
+ useEffect(()=>{if(!token||page!=='Discover'||!guestCan('discover'))return;const timer=window.setTimeout(()=>loadProfiles(guestCan('search')?query:''),450);return()=>window.clearTimeout(timer);},[page,token,accountType,guestPermissions,query]);
  async function loadWallet(){
   if(!token)return;
   setWalletLoading(true);setWalletError('');
@@ -212,7 +212,7 @@ export default function App(){
   setMe(d.user);setAvatarFile(null);setPage('Discover');await loadProfiles();
  }catch(e){setError(e instanceof Error?e.message:'Could not save profile');}finally{setBusy(false);}}
  function signOut(){if(token)fetch(API+'/auth/logout',{method:'POST',headers:{Authorization:'Bearer '+token}}).catch(()=>{});localStorage.removeItem('discover_token');setToken('');setMe(null);setAccountType('user');setGuestPermissions({});setGuestExpiresAt(null);setGuestUpgradeEnabled(false);setPage('Discover');setMode('login');setAuthScreen('welcome');}
- const filtered=guestCan('search')?profiles.filter(p=>(p.displayName+' '+p.country+' '+p.language).toLowerCase().includes(query.toLowerCase())):profiles;
+ const filtered=profiles;
  const navAll=[['Discover',Compass],['Randoms',Shuffle],['Chat',MessageCircle],['Live',Radio],['Wallet',Wallet],['Me',User]] as const;
  const nav=navAll.filter(([n])=>accountType!=='guest'||(n==='Me'||(n==='Discover'&&guestCan('discover'))||(n==='Randoms'&&guestCan('randoms'))||(n==='Chat'&&guestCan('chat'))||(n==='Live'&&guestCan('liveViewing'))||(n==='Wallet'&&guestCan('coins'))));
  const genderAvatar=(g?:string)=><div className={'avatar-fallback gender-'+(g||'other')}><span>{g==='male'?'♂':g==='female'?'♀':'●'}</span></div>;
