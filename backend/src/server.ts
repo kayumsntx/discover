@@ -282,7 +282,7 @@ app.get('/api/randoms/profile',auth,guestPermission('randoms'),async(req:AuthedR
   const match:any={$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true},{_id:{$nin:[req.userId,...excluded]}}]};
   if(gender)match.$and.push({'profile.gender':gender});
   if(country)match.$and.push({'profile.country':country});
-  if(language)match.$and.push({'profile.language':{$regex:language.replace(/[.*+?^${}()|[\]\\]/g,'\\  if(language)match.$and.push({'profile.language':{$regex:language.replace(/[.*+?^${}()|[\]\\]/g,'\\u0024&'),$options:'i'}});'),$options:'i'}});
+  if(language)match.$and.push({'profile.language':{$regex:language.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),$options:'i'}});
   const users=await User.aggregate([{$match:match},{$sample:{size:1}},{$project:{profile:1,referralCode:1,referralCount:1}}]);
   if(!users.length)return res.status(404).json({error:'No matching profiles found. Try changing your filters.'});
   if(req.accountType==='guest'){
