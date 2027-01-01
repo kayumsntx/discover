@@ -179,7 +179,7 @@ app.post('/api/profile/avatar',auth,guestPermission('profileEditing'),guestPermi
   res.json({avatarUrl,user:publicProfile(user)});
 });
 
-app.patch('/api/profile',auth,guestPermission('profileEditing'),async(req:AuthedRequest,res)=>{const displayName=String(req.body.displayName||'').trim();const country=String(req.body.country||'').trim();const language=String(req.body.language||'').trim();const bio=String(req.body.bio||'').trim();const avatarUrl=String(req.body.avatarUrl||'').trim();const gender=String(req.body.gender||'other').trim().toLowerCase();if(displayName.length<2||displayName.length>50)return res.status(400).json({error:'Name must be 2–50 characters'});if(bio.length>300)return res.status(400).json({error:'Bio must be 300 characters or less'});if(!['male','female','other'].includes(gender))return res.status(400).json({error:'Choose a valid gender'});if(avatarUrl&&!(/^https:\/\//i.test(avatarUrl)||/^\/api\/uploads\/[a-f0-9]{32}\.(?:jpg|png|webp)$/i.test(avatarUrl)))return res.status(400).json({error:'Profile image must be an uploaded image or HTTPS URL'});const user=await User.findByIdAndUpdate(req.userId,{$set:{'profile.displayName':displayName,'profile.country':country,'profile.language':language,'profile.bio':bio,'profile.avatarUrl':avatarUrl,'profile.gender':gender,'profile.isComplete':true}},{new:true});if(!user)return res.status(404).json({error:'Account not found'});res.json({user:publicProfile(user)});});
+app.patch('/api/profile',auth,guestPermission('profileEditing'),async(req:AuthedRequest,res)=>{const displayName=String(req.body.displayName||'').trim();const country=String(req.body.country||'').trim();const language=String(req.body.language||'').trim();const bio=String(req.body.bio||'').trim();let avatarUrl=String(req.body.avatarUrl||'').trim();if(req.accountType==='guest'){const settings:any=await getGuestSettings();if(settings?.permissions?.imageUploads!==true){const current:any=await User.findById(req.userId).select('profile.avatarUrl').lean();avatarUrl=String(current?.profile?.avatarUrl||'');}}const gender=String(req.body.gender||'other').trim().toLowerCase();if(displayName.length<2||displayName.length>50)return res.status(400).json({error:'Name must be 2–50 characters'});if(bio.length>300)return res.status(400).json({error:'Bio must be 300 characters or less'});if(!['male','female','other'].includes(gender))return res.status(400).json({error:'Choose a valid gender'});if(avatarUrl&&!(/^https:\/\//i.test(avatarUrl)||/^\/api\/uploads\/[a-f0-9]{32}\.(?:jpg|png|webp)$/i.test(avatarUrl)))return res.status(400).json({error:'Profile image must be an uploaded image or HTTPS URL'});const user=await User.findByIdAndUpdate(req.userId,{$set:{'profile.displayName':displayName,'profile.country':country,'profile.language':language,'profile.bio':bio,'profile.avatarUrl':avatarUrl,'profile.gender':gender,'profile.isComplete':true}},{new:true});if(!user)return res.status(404).json({error:'Account not found'});res.json({user:publicProfile(user)});});
 app.get('/api/discover/profiles',auth,guestPermission('discover'),async(req:AuthedRequest,res)=>{
   const limit=Math.min(Math.max(Number(req.query.limit)||30,1),60);
   const q=String(req.query.q||'').trim().slice(0,80);
@@ -226,6 +226,7 @@ type ChatMessage = {
 const chatMessages = new Map<string, ChatMessage[]>();
 const socketsByUser = new Map<string, Set<WebSocket>>();
 const socketUsers = new WeakMap<WebSocket, string>();
+const guestSocketUsers = new WeakSet<WebSocket>();
 
 setAdminUserDeletionHook(userId=>{
   for(const [key,messages] of chatMessages){
@@ -252,7 +253,16 @@ function sendSocket(ws: WebSocket, data: unknown) {
 }
 
 function sendUser(userId: string, data: unknown) {
-  for (const ws of socketsByUser.get(userId) || []) sendSocket(ws, data);
+  for (const ws of socketsByUser.get(userId) || []) {
+    if(guestSocketUsers.has(ws)){
+      void (async()=>{
+        const settings:any=await getGuestSettings();
+        const active=await Session.findOne({userId:new Types.ObjectId(userId),expiresAt:{$gt:new Date()}}).select('_id');
+        if(!active||!settings?.guestEnabled||settings?.permissions?.chat!==true){ws.close(4403,'Guest chat is disabled or expired');return;}
+        sendSocket(ws,data);
+      })().catch(()=>ws.close(1011,'Guest session validation failed'));
+    }else sendSocket(ws,data);
+  }
 }
 
 function cleanupExpiredMessages() {
@@ -344,6 +354,7 @@ chatWss.on('connection', ws => {
           if(!settings?.guestEnabled||settings?.permissions?.chat!==true){ws.close(4403,'Guest chat is disabled');return;}
           if(!await consumeGuestRequest(session.userId,Number(settings.maxRequestsPerMinute)||0)){ws.close(4429,'Guest request limit reached');return;}
           isGuest=true;
+          guestSocketUsers.add(ws);
         }
 
         authenticated = true;
