@@ -6,7 +6,7 @@ import {extname} from 'node:path';
 import {createServer} from 'node:http';
 import {WebSocketServer,WebSocket} from 'ws';
 import cors from 'cors';
-import adminRouter from './admin.js';
+import adminRouter,{setAdminUserDeletionHook} from './admin.js';
 import mongoose,{Schema,Types} from 'mongoose';
 import {randomBytes,scrypt as scryptCallback,timingSafeEqual,createHash} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -98,6 +98,19 @@ type ChatMessage = {
 const chatMessages = new Map<string, ChatMessage[]>();
 const socketsByUser = new Map<string, Set<WebSocket>>();
 const socketUsers = new WeakMap<WebSocket, string>();
+
+setAdminUserDeletionHook(userId=>{
+  for(const [key,messages] of chatMessages){
+    const remaining=messages.filter(message=>message.from!==userId&&message.to!==userId);
+    if(remaining.length)chatMessages.set(key,remaining);
+    else chatMessages.delete(key);
+  }
+  const sockets=socketsByUser.get(userId);
+  if(sockets){
+    for(const ws of sockets)ws.close(4403,'Account deleted');
+    socketsByUser.delete(userId);
+  }
+});
 const MAX_MESSAGES_TOTAL = 20000;
 const MAX_MESSAGES_PER_CONVERSATION = 500;
 const MESSAGE_TTL_MS = 24 * 60 * 60 * 1000;
