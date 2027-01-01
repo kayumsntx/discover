@@ -188,7 +188,7 @@ app.get('/api/discover/profiles',auth,guestPermission('discover'),async(req:Auth
     if(settings?.permissions?.search!==true)return res.status(403).json({error:'Guest search is disabled'});
   }
   const filter:any={$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true}]};
-  if(q){const safe=q.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\app.get('/api/discover/profiles',async(req,res)=>{const limit=Math.min(Math.max(Number(req.query.limit)||30,1),60);const users=await User.find({$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true}]}).sort({createdAt:-1}).limit(limit).select('profile createdAt');res.json({profiles:users.map(publicProfile)});});');filter.$and.push({$or:[{'profile.displayName':{$regex:safe,$options:'i'}},{'profile.country':{$regex:safe,$options:'i'}},{'profile.language':{$regex:safe,$options:'i'}}]});}
+  if(q){const safe=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');filter.$and.push({$or:[{'profile.displayName':{$regex:safe,$options:'i'}},{'profile.country':{$regex:safe,$options:'i'}},{'profile.language':{$regex:safe,$options:'i'}}]});}
   const users=await User.find(filter).sort({createdAt:-1}).limit(limit).select('profile createdAt');
   if(req.accountType==='guest'){
     const settings:any=await getGuestSettings();
