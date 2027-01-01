@@ -19,7 +19,8 @@ const GuestWallet=mongoose.models.DiscoverGuestWallet||mongoose.model('DiscoverG
 const GiftEventSchema=new Schema({senderId:{type:Schema.Types.ObjectId,required:true,index:true},recipientId:{type:Schema.Types.ObjectId,required:true,index:true},giftId:{type:String,required:true},giftName:{type:String,required:true},quantity:{type:Number,required:true,min:1,max:20},totalCoins:{type:Number,required:true},senderType:{type:String,enum:['user','guest'],required:true},idempotencyKey:{type:String,required:true}},{timestamps:true,collection:'discovergiftevents'});
 GiftEventSchema.index({senderId:1,idempotencyKey:1},{unique:true});
 const GiftEvent=mongoose.models.DiscoverGiftEvent||mongoose.model('DiscoverGiftEvent',GiftEventSchema);
-const GuestCoinTransactionSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},amount:{type:Number,required:true},balanceAfter:{type:Number,required:true},type:{type:String,enum:['gift_sent','admin_credit','admin_debit'],required:true},referenceId:{type:String,default:''},description:{type:String,required:true,maxlength:300}},{timestamps:true,collection:'discoverguestcointransactions'});
+const GuestCoinTransactionSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},amount:{type:Number,required:true},balanceAfter:{type:Number,required:true},type:{type:String,enum:['gift_sent','admin_credit','admin_debit'],required:true},referenceId:{type:String,default:''},description:{type:String,required:true,maxlength:300},idempotencyKey:{type:String,required:true}},{timestamps:true,collection:'discoverguestcointransactions'});
+GuestCoinTransactionSchema.index({userId:1,idempotencyKey:1},{unique:true});
 const GuestCoinTransaction=mongoose.models.DiscoverGuestCoinTransaction||mongoose.model('DiscoverGuestCoinTransaction',GuestCoinTransactionSchema);
 const User=mongoose.models.User||mongoose.model('User',new Schema({accountType:String,profile:Schema.Types.Mixed,coinBalance:{type:Number,default:0}},{strict:false}));
 const CoinTransaction=mongoose.models.DiscoverCoinTransaction||mongoose.model('DiscoverCoinTransaction',new Schema({userId:Schema.Types.ObjectId,amount:Number,balanceAfter:Number,type:String,reason:String,source:String,actorType:String,actorId:String,idempotencyKey:String,status:String},{strict:false}));
@@ -97,7 +98,7 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   if(req.accountType==='guest'){
    const wallet:any=await GuestWallet.findOneAndUpdate({userId:req.userId,balance:{$gte:totalCoins}},{$inc:{balance:-totalCoins}},{new:true}).lean();
    if(!wallet){await GiftEvent.deleteOne({_id:event._id});return res.status(402).json({error:'Insufficient Guest coins'});}
-   await GuestCoinTransaction.create({userId:req.userId,amount:-totalCoins,balanceAfter:wallet.balance,type:'gift_sent',referenceId:String(event._id),description:'Sent '+quantity+' '+gift.name+' gift(s)'});
+   await GuestCoinTransaction.create({userId:req.userId,amount:-totalCoins,balanceAfter:wallet.balance,type:'gift_sent',referenceId:String(event._id),description:'Sent '+quantity+' '+gift.name+' gift(s)',idempotencyKey:'gift-'+String(event._id)});
   }else{
    const sender:any=await User.findOneAndUpdate({_id:req.userId,accountType:{$ne:'guest'},coinBalance:{$gte:totalCoins}},{$inc:{coinBalance:-totalCoins}},{new:true}).select('coinBalance').lean();
    if(!sender){await GiftEvent.deleteOne({_id:event._id});return res.status(402).json({error:'Insufficient coins'});}
