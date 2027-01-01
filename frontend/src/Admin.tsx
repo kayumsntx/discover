@@ -3,6 +3,7 @@ import './admin.css';
 
 type AdminUser={id:string;email:string;phone:string;displayName:string;avatarUrl:string;isActive:boolean;coinBalance:number;createdAt:string|null};
 type Staff={id:string;name:string;email:string;permissions:string[];isActive:boolean;createdAt?:string};
+type GuestAccount={id:string;displayName:string;isActive:boolean;expiresAt:string|null;createdAt:string|null;balance:number};
 type Permission='overview:view'|'users:view'|'users:ban'|'users:unban'|'users:delete'|'coins:adjust';
 
 type GuestPermission=
@@ -74,6 +75,8 @@ export default function Admin(){
  const [section,setSection]=useState<'overview'|'users'|'staff'|'guest'>('overview');
  const [guestSettings,setGuestSettings]=useState<GuestSettings>(DEFAULT_GUEST_SETTINGS);
  const [guestBusy,setGuestBusy]=useState(false);
+ const [guestAccounts,setGuestAccounts]=useState<GuestAccount[]>([]);
+ const [guestWalletId,setGuestWalletId]=useState(''),[guestCoinAmount,setGuestCoinAmount]=useState(''),[guestCoinReason,setGuestCoinReason]=useState(''),[guestCoinKey,setGuestCoinKey]=useState(''),[guestCoinBusy,setGuestCoinBusy]=useState(false);
  const [stats,setStats]=useState({totalUsers:0,activeUsers:0,bannedUsers:0});
  const [users,setUsers]=useState<AdminUser[]>([]);
  const [query,setQuery]=useState('');
@@ -119,9 +122,10 @@ export default function Admin(){
     setStaff(d.staff||[]);
    }
    if(role==='admin'&&section==='guest'){
-    const d=await request('/guest-settings');
-    if(d.settings)setGuestSettings({...DEFAULT_GUEST_SETTINGS,...d.settings,
-      permissions:{...DEFAULT_GUEST_SETTINGS.permissions,...d.settings.permissions}});
+    const [settings,guestData]=await Promise.all([request('/guest-settings'),request('/guest-users')]);
+    if(settings.settings)setGuestSettings({...DEFAULT_GUEST_SETTINGS,...settings.settings,
+      permissions:{...DEFAULT_GUEST_SETTINGS.permissions,...settings.settings.permissions}});
+    setGuestAccounts(guestData.guests||[]);
    }
   }catch(e){
    const message=e instanceof Error?e.message:'Could not load admin data';
@@ -205,6 +209,16 @@ export default function Admin(){
   catch(e){setError(e instanceof Error?e.message:'User deletion failed');}
   finally{setDeleteBusy(false);}
  }
+ async function adjustGuestCoins(e:React.FormEvent){
+  e.preventDefault();if(!guestWalletId||!guestCoinKey)return;
+  setGuestCoinBusy(true);setError('');
+  try{
+   await request('/guest-wallets/'+guestWalletId+'/coins',{method:'POST',body:JSON.stringify({amount:Number(guestCoinAmount),reason:guestCoinReason,idempotencyKey:guestCoinKey})});
+   setGuestCoinAmount('');setGuestCoinReason('');setGuestCoinKey(crypto.randomUUID());await load();
+  }catch(e){setError(e instanceof Error?e.message:'Guest coin adjustment failed');}
+  finally{setGuestCoinBusy(false);}
+ }
+
  async function adjustCoins(e:React.FormEvent){
   e.preventDefault();if(!coinId||!coinKey)return;
   setCoinBusy(true);setError('');
@@ -376,6 +390,28 @@ export default function Admin(){
      </label>
     </div>
     <p className="admin-muted">Follow, virtual gifts and the separate Guest wallet APIs are now available. Audio/video calling and live streaming remain disabled until their dedicated real-time services are implemented. Guest coins cannot be recharged by Guests; Super Admin coin adjustments are handled separately.</p>
+    <div className="admin-guest-wallet">
+     <h3>Guest Wallet Management</h3>
+     <p>Only Super Admin can credit or debit a Guest wallet. Enter a positive amount to credit or a negative amount to deduct coins.</p>
+     <form onSubmit={adjustGuestCoins}>
+      <label>Guest account
+       <select required value={guestWalletId} onChange={e=>{setGuestWalletId(e.target.value);setGuestCoinKey(crypto.randomUUID());}}>
+        <option value="">Select Guest account</option>
+        {guestAccounts.map(g=><option key={g.id} value={g.id}>{g.displayName} · {g.id.slice(-8)} · {g.balance.toLocaleString()} coins</option>)}
+       </select>
+      </label>
+      <label>Coin amount (+ credit / − debit)
+       <input type="number" step="1" min="-1000000" max="1000000" required value={guestCoinAmount} onChange={e=>setGuestCoinAmount(e.target.value)}/>
+      </label>
+      <label>Reason
+       <input required maxLength={300} value={guestCoinReason} onChange={e=>setGuestCoinReason(e.target.value)} placeholder="Reason for adjustment"/>
+      </label>
+      <button className="admin-primary" disabled={guestCoinBusy||!guestWalletId||!guestCoinAmount||Number(guestCoinAmount)===0||!guestCoinReason.trim()} onClick={()=>{if(!guestCoinKey)setGuestCoinKey(crypto.randomUUID());}}>{guestCoinBusy?'Applying…':'Apply Guest coin adjustment'}</button>
+     </form>
+     <div className="admin-table-wrap"><table><thead><tr><th>Guest</th><th>Status</th><th>Expires</th><th>Guest coins</th></tr></thead><tbody>
+      {guestAccounts.map(g=><tr key={g.id}><td><b>{g.displayName}</b><small>{g.id}</small></td><td>{g.isActive?'Active':'Inactive'}</td><td>{g.expiresAt?new Date(g.expiresAt).toLocaleString():'—'}</td><td>{g.balance.toLocaleString()}</td></tr>)}
+     </tbody></table>{!guestAccounts.length&&<p className="admin-muted">No Guest accounts have been created yet.</p>}</div>
+    </div>
     <button className="admin-primary" disabled={guestBusy} onClick={saveGuestSettings}>{guestBusy?'Saving…':'Save Guest Settings'}</button>
    </section>}
 
