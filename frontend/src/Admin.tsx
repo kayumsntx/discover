@@ -42,14 +42,14 @@ const GUEST_PERMISSION_LABELS:{id:GuestPermission;label:string;description:strin
  {id:'randoms',label:'Randoms',description:'Use Random matching'},
  {id:'profileViewing',label:'Profile viewing',description:'Open other users profiles'},
  {id:'search',label:'Search',description:'Search for users'},
- {id:'follow',label:'Follow',description:'Follow other users'},
+ {id:'follow',label:'Follow',description:'Permission reserved for the follow module'},
  {id:'chat',label:'Chat',description:'Send and receive chat messages'},
- {id:'audioCalls',label:'Audio calls',description:'Start and receive audio calls'},
- {id:'videoCalls',label:'Video calls',description:'Start and receive video calls'},
- {id:'liveViewing',label:'Live viewing',description:'Watch live streams'},
- {id:'liveHosting',label:'Live hosting',description:'Start a live stream'},
- {id:'gifts',label:'Virtual gifts',description:'Send and receive virtual gifts'},
- {id:'coins',label:'Coins',description:'Access coin and wallet features'},
+ {id:'audioCalls',label:'Audio calls',description:'Allow audio calls when the calling service is available'},
+ {id:'videoCalls',label:'Video calls',description:'Allow video calls when the calling service is available'},
+ {id:'liveViewing',label:'Live viewing',description:'Allow watching when live streaming is available'},
+ {id:'liveHosting',label:'Live hosting',description:'Allow hosting when live streaming is available'},
+ {id:'gifts',label:'Virtual gifts',description:'Allow gifts when the gift and wallet services are available'},
+ {id:'coins',label:'Coins',description:'Reserved for a separate Guest coin ledger; not active yet'},
  {id:'profileEditing',label:'Profile editing',description:'Edit Guest profile information'},
  {id:'imageUploads',label:'Image uploads',description:'Upload profile images'}
 ];
@@ -338,7 +338,7 @@ export default function Admin(){
      </label>
      <label><input type="checkbox" checked={guestSettings.upgradeEnabled}
       onChange={e=>setGuestSettings(old=>({...old,upgradeEnabled:e.target.checked}))}/>
-      <span><b>Allow Upgrade to Full Account</b><small>Allow Guests to upgrade when the account conversion flow is implemented.</small></span>
+      <span><b>Allow Upgrade to Full Account</b><small>Allow Guests to convert their temporary account into a full account using email or phone and a password.</small></span>
      </label>
     </div>
 
@@ -375,7 +375,7 @@ export default function Admin(){
        onChange={e=>setGuestSettings(old=>({...old,maxRequestsPerMinute:Number(e.target.value)}))}/>
      </label>
     </div>
-    <p className="admin-muted">Note: These settings are stored by the backend. Guest login and server-side permission enforcement are separate implementation steps and are not activated by this page alone.</p>
+    <p className="admin-muted">Guest permissions are enforced by the backend for the currently available modules. Calls, gifts, follow and live streaming remain unavailable until their core services are implemented. Guest coins remain blocked until a separate Guest ledger is built.</p>
     <button className="admin-primary" disabled={guestBusy} onClick={saveGuestSettings}>{guestBusy?'Saving…':'Save Guest Settings'}</button>
    </section>}
 
