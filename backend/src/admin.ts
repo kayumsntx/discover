@@ -77,7 +77,7 @@ router.post('/users/:id/coins',requireAdmin,async(req,res)=>{
   }
   const condition:any={_id:userId};
   if(amount<0)condition.coinBalance={$gte:Math.abs(amount)};
-  const updated=await userModel().findOneAndUpdate(condition,{$inc:{coinBalance:amount}},{new:true}).select('coinBalance');
+  const updated:any=await userModel().findOneAndUpdate(condition,{$inc:{coinBalance:amount}},{new:true}).select('coinBalance').lean();
   if(!updated){
     await mongoose.model('DiscoverCoinTransaction').updateOne({_id:ledger._id},{$set:{status:'rejected'}});
     const exists=await userModel().exists({_id:userId});
