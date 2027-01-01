@@ -433,4 +433,40 @@ router.put('/guest-settings',requireAdmin,async(req,res)=>{
   }
 });
 
+
+router.post('/guest-wallets/:id/coins',requireAdmin,async(req,res)=>{
+  const userId=String(req.params.id||'');
+  if(!mongoose.Types.ObjectId.isValid(userId))return res.status(400).json({error:'Invalid Guest user id'});
+  const amount=Number(req.body.amount);
+  const reason=String(req.body.reason||'').trim();
+  const idempotencyKey=String(req.body.idempotencyKey||'');
+  if(!Number.isSafeInteger(amount)||amount===0||Math.abs(amount)>1000000)return res.status(400).json({error:'Amount must be a non-zero whole number up to 1,000,000'});
+  if(!reason||reason.length>300)return res.status(400).json({error:'A reason of 1–300 characters is required'});
+  if(!/^[a-f0-9-]{16,80}$/i.test(idempotencyKey))return res.status(400).json({error:'Invalid idempotency key'});
+  const guest=await userModel().findOne({_id:userId,accountType:'guest'}).select('_id');
+  if(!guest)return res.status(404).json({error:'Guest account not found'});
+  const Wallet=mongoose.model('DiscoverGuestWallet');
+  const Ledger=mongoose.model('DiscoverGuestCoinTransaction');
+  const prior:any=await Ledger.findOne({userId,idempotencyKey}).lean();
+  if(prior)return res.json({ok:true,duplicate:true,balance:Number(prior.balanceAfter),transactionId:String(prior._id)});
+  let wallet:any;
+  try{
+    if(amount>0){
+      wallet=await Wallet.findOneAndUpdate({userId},{$inc:{balance:amount},$setOnInsert:{userId}},{new:true,upsert:true,setDefaultsOnInsert:true}).lean();
+    }else{
+      wallet=await Wallet.findOneAndUpdate({userId,balance:{$gte:Math.abs(amount)}},{$inc:{balance:amount}},{new:true}).lean();
+      if(!wallet)return res.status(400).json({error:'Insufficient Guest coin balance'});
+    }
+    const transaction:any=await Ledger.create({userId,amount,balanceAfter:Number(wallet.balance),type:amount>0?'admin_credit':'admin_debit',description:reason,idempotencyKey});
+    return res.json({ok:true,balance:Number(wallet.balance),transactionId:String(transaction._id)});
+  }catch(error:any){
+    if(error?.code===11000){
+      const duplicate:any=await Ledger.findOne({userId,idempotencyKey}).lean();
+      if(duplicate)return res.json({ok:true,duplicate:true,balance:Number(duplicate.balanceAfter),transactionId:String(duplicate._id)});
+    }
+    console.error('[GUEST COIN ADJUSTMENT ERROR]',error);
+    return res.status(500).json({error:'Guest coin adjustment failed; verify wallet before retrying'});
+  }
+});
+
 export default router;
