@@ -241,7 +241,7 @@ router.get('/users',access('users:view'),async(req,res)=>{
   const q=String(req.query.q||'').trim().slice(0,100);
   const page=Math.max(1,Math.min(10000,Number(req.query.page)||1));
   const filter:any={$and:[{$or:[{accountType:'user'},{accountType:{$exists:false}}]}]};
-  if(q){const safe=q.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&');filter.$and.push({$or:[{email:{$regex:safe,$options:'i'}},{phone:{$regex:safe,$options:'i'}},{'profile.displayName':{$regex:safe,$options:'i'}}]});}
+  if(q){const safe=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');filter.$and.push({$or:[{email:{$regex:safe,$options:'i'}},{phone:{$regex:safe,$options:'i'}},{'profile.displayName':{$regex:safe,$options:'i'}}]});}
   const [users,total]=await Promise.all([
     userModel().find(filter).select('email phone profile isActive createdAt coinBalance').sort({createdAt:-1}).skip((page-1)*25).limit(25).lean(),
     userModel().countDocuments(filter)
