@@ -8,6 +8,7 @@ import {createServer} from 'node:http';
 import {WebSocketServer,WebSocket} from 'ws';
 import cors from 'cors';
 import adminRouter,{setAdminUserDeletionHook,getGuestSettings} from './admin.js';
+import createFeatureRouter from './features.js';
 import mongoose,{Schema,Types} from 'mongoose';
 import {randomBytes,scrypt as scryptCallback,timingSafeEqual,createHash} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -118,6 +119,8 @@ function guestPermission(permission:string){
     }catch(error){console.error('[GUEST REQUEST LIMIT ERROR]',error);return res.status(500).json({error:'Could not validate Guest usage'});}
   };
 }
+app.use('/api/features',createFeatureRouter(auth,guestPermission));
+
 const CoinTransactionSchema=new Schema({
   userId:{type:Schema.Types.ObjectId,required:true,index:true},
   amount:{type:Number,required:true},balanceAfter:{type:Number,default:null},
