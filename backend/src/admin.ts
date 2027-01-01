@@ -487,7 +487,7 @@ router.post('/guest-wallets/:id/coins',requireAdmin,async(req,res)=>{
     return res.json({ok:true,balance:Number(wallet.balance),transactionId:String(transaction._id)});
   }catch(error:any){
     if(error?.code===11000){
-      const [duplicate,current]=await Promise.all([
+      const [duplicate,current]:any=await Promise.all([
         Ledger.findOne({userId,idempotencyKey}).lean(),
         Wallet.findOne({userId}).lean()
       ]);
