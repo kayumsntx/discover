@@ -124,7 +124,7 @@ app.use('/api/features',createFeatureRouter(auth,guestPermission));
 const CoinTransactionSchema=new Schema({
   userId:{type:Schema.Types.ObjectId,required:true,index:true},
   amount:{type:Number,required:true},balanceAfter:{type:Number,default:null},
-  type:{type:String,enum:['admin_adjustment'],required:true},
+  type:{type:String,enum:['admin_adjustment','gift_sent'],required:true},
   reason:{type:String,required:true,maxlength:500},source:{type:String,required:true},
   actorType:{type:String,enum:['admin','staff','system'],required:true},actorId:{type:String,required:true},
   idempotencyKey:{type:String,required:true},
