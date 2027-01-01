@@ -29,6 +29,7 @@ export default function App(){
  const [page,setPage]=useState('Discover'),[dark,setDark]=useState(true),[query,setQuery]=useState('');
  const [token,setToken]=useState(()=>localStorage.getItem('discover_token')||''),[me,setMe]=useState<Profile|null>(null),[profiles,setProfiles]=useState<Profile[]>([]);
  const [mode,setMode]=useState<'login'|'register'>('register'),[identity,setIdentity]=useState(''),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const [authScreen,setAuthScreen]=useState<'welcome'|'form'>('welcome');
  const [name,setName]=useState(''),[country,setCountry]=useState(''),[language,setLanguage]=useState('English'),[bio,setBio]=useState(''),[gender,setGender]=useState('other'),[avatarFile,setAvatarFile]=useState<File|null>(null),[avatarPreview,setAvatarPreview]=useState(''),[selected,setSelected]=useState<Profile|null>(null),[chat,setChat]=useState<Profile|null>(null),[live,setLive]=useState<Profile|null>(null);
  const [chatMessages,setChatMessages]=useState<ChatMessage[]>([]);
  const [chatDraft,setChatDraft]=useState('');
@@ -194,13 +195,38 @@ export default function App(){
   const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not save profile');
   setMe(d.user);setAvatarFile(null);setPage('Discover');await loadProfiles();
  }catch(e){setError(e instanceof Error?e.message:'Could not save profile');}finally{setBusy(false);}}
- function signOut(){localStorage.removeItem('discover_token');setToken('');setMe(null);setPage('Discover');setMode('login');}
+ function signOut(){localStorage.removeItem('discover_token');setToken('');setMe(null);setPage('Discover');setMode('login');setAuthScreen('welcome');}
  const filtered=profiles.filter(p=>(p.displayName+' '+p.country+' '+p.language).toLowerCase().includes(query.toLowerCase()));
  const nav=[['Discover',Compass],['Randoms',Shuffle],['Chat',MessageCircle],['Live',Radio],['Wallet',Wallet],['Me',User]] as const;
  const genderAvatar=(g?:string)=><div className={'avatar-fallback gender-'+(g||'other')}><span>{g==='male'?'♂':g==='female'?'♀':'●'}</span></div>;
  const profileCard=(p:Profile)=><button className="person-card" key={p.id} onClick={()=>{setSelected(p);setPage('Discover')}}><div className="person-photo">{p.avatarUrl?<img src={p.avatarUrl} alt={p.displayName}/>:genderAvatar(p.gender)}<span className="photo-name">{p.displayName}<b>{p.language}</b><small>🌐 {countryLabel(p.country)}　<span className="level">{p.level}</span></small></span>{p.isLive&&<span className="live-tag">● LIVE</span>}</div><div className="person-meta"><b>{p.displayName}</b>{p.bio&&<small className="person-bio">{p.bio}</small>}<span>{p.isOnline?'Online':'Discover member'} · {countryLabel(p.country)}</span></div></button>;
  return <main className={dark?'app dark':'app'}><aside className="sidebar"><div className="brand"><span className="brandmark">d.</span><b>discover</b></div><p className="muted label">MENU</p>{nav.map(([n,I])=><button className={page===n?'nav active':'nav'} onClick={()=>{setPage(n);setSelected(null);setLive(null)}} key={n}><I size={18}/>{n}</button>)}<div className="sidebottom"><button className="nav" onClick={()=>setDark(!dark)}>{dark?<Sun size={18}/>:<Moon size={18}/>} {dark?'Light mode':'Dark mode'}</button><small>discover · early access</small></div></aside><section className="content"><header><div><p className="eyebrow">YOUR SPACE TO EXPLORE</p><h1>{selected?'Profile':live?'Live room':page}</h1></div><button className="theme" onClick={()=>setDark(!dark)}>{dark?<Sun/>:<Moon/>}</button></header>
- {!token&&<div className="auth-card"><div className="auth-mark">d.</div><h2>{mode==='register'?'Create your account':'Welcome back'}</h2><p>Join discover and meet people around the world.</p><form onSubmit={submitAuth}>{mode==='register'?<input type="email" required placeholder="Email address" value={email} onChange={e=>setEmail(e.target.value)}/>:<input required placeholder="Email or phone" value={identity} onChange={e=>setIdentity(e.target.value)}/>}<input type="password" minLength={8} required placeholder="Password (at least 8 characters)" value={password} onChange={e=>setPassword(e.target.value)}/>{error&&<p className="form-error">{error}</p>}<button className="primary full" disabled={busy}>{busy?'Please wait...':mode==='register'?'Create account':'Sign in'}</button></form><button className="text-button" onClick={()=>{setMode(mode==='register'?'login':'register');setError('')}}>{mode==='register'?'Already have an account? Sign in':'New to discover? Create an account'}</button></div>}
+ {!token&&<div className="auth-card welcome-card">
+  <div className="auth-mark">d.</div>
+  {authScreen==='welcome'?<>
+   <h2>Welcome to Discover</h2>
+   <p>Meet people, explore new connections and discover the world.</p>
+   <div className="welcome-actions">
+    <button className="secondary full" disabled type="button">Continue with Google <small>Coming soon</small></button>
+    <button className="secondary full" disabled type="button">Continue as Guest <small>Coming soon</small></button>
+    <button className="primary full" type="button" onClick={()=>{setMode('login');setError('');setAuthScreen('form')}}>Login with Phone / Email</button>
+   </div>
+   <button className="text-button" type="button" onClick={()=>{setMode('register');setError('');setAuthScreen('form')}}>New to Discover? Create an account</button>
+  </>:<>
+   <h2>{mode==='register'?'Create your account':'Welcome back'}</h2>
+   <p>{mode==='register'?'Join Discover and meet people around the world.':'Login with your registered email or phone.'}</p>
+   <form onSubmit={submitAuth}>
+    {mode==='register'
+     ?<input type="email" required placeholder="Email address" value={email} onChange={e=>setEmail(e.target.value)}/>
+     :<input required placeholder="Email or phone" value={identity} onChange={e=>setIdentity(e.target.value)}/>}
+    <input type="password" minLength={8} required placeholder="Password (at least 8 characters)" value={password} onChange={e=>setPassword(e.target.value)}/>
+    {error&&<p className="form-error">{error}</p>}
+    <button className="primary full" disabled={busy}>{busy?'Please wait...':mode==='register'?'Create account':'Sign in'}</button>
+   </form>
+   <button className="text-button" type="button" onClick={()=>{setMode(mode==='register'?'login':'register');setError('')}}>{mode==='register'?'Already have an account? Sign in':'New to Discover? Create an account'}</button>
+   <button className="text-button" type="button" onClick={()=>{setAuthScreen('welcome');setError('')}}>← Back to Welcome</button>
+  </>}
+ </div>}
  {token&&page==='Me'&&<div className="profile-form"><div className="eyebrow">YOUR PUBLIC PROFILE</div><h2>{me?.displayName?'Edit your profile':'Create your profile'}</h2><p>Complete your details so other people can discover you.</p><form onSubmit={saveProfile}><label>Display name</label><input required minLength={2} maxLength={50} value={name} onChange={e=>setName(e.target.value)} placeholder="Your name"/><label>Profile photo</label><input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>setAvatarFile(e.target.files?.[0]||null)}/><small className="upload-hint">JPG, PNG or WebP · Maximum 5 MB</small>{(avatarPreview||me?.avatarUrl)&&<img className="avatar-preview" src={avatarPreview||me?.avatarUrl} alt="Profile preview"/>}<label>Gender</label><select value={gender} onChange={e=>setGender(e.target.value)}><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option></select><label>Country</label><select required value={country} onChange={e=>setCountry(e.target.value)}>
 <option value="">Select your country</option>
 {COUNTRY_OPTIONS.map(c=><option key={c.code} value={c.code}>{countryLabel(c.code)} ({c.code})</option>)}

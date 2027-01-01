@@ -1,12 +1,79 @@
 import {useEffect,useState} from 'react';
 import './admin.css';
+
 type AdminUser={id:string;email:string;phone:string;displayName:string;avatarUrl:string;isActive:boolean;coinBalance:number;createdAt:string|null};
+type Staff={id:string;name:string;email:string;permissions:string[];isActive:boolean;createdAt?:string};
+type Permission='overview:view'|'users:view'|'users:ban'|'users:unban'|'users:delete'|'coins:adjust';
+
+type GuestPermission=
+ 'discover'|'randoms'|'profileViewing'|'search'|'follow'|'chat'|
+ 'audioCalls'|'videoCalls'|'liveViewing'|'liveHosting'|'gifts'|
+ 'coins'|'profileEditing'|'imageUploads';
+
+type GuestSettings={
+ guestEnabled:boolean;
+ permissions:Record<GuestPermission,boolean>;
+ sessionDurationMinutes:number;
+ maxProfilesPerDay:number;
+ maxMessagesPerMinute:number;
+ maxMessagesPerDay:number;
+ maxRequestsPerMinute:number;
+ upgradeEnabled:boolean;
+};
+
+const DEFAULT_GUEST_SETTINGS:GuestSettings={
+ guestEnabled:false,
+ permissions:{
+  discover:false,randoms:false,profileViewing:false,search:false,
+  follow:false,chat:false,audioCalls:false,videoCalls:false,
+  liveViewing:false,liveHosting:false,gifts:false,coins:false,
+  profileEditing:false,imageUploads:false
+ },
+ sessionDurationMinutes:60,
+ maxProfilesPerDay:100,
+ maxMessagesPerMinute:10,
+ maxMessagesPerDay:100,
+ maxRequestsPerMinute:60,
+ upgradeEnabled:false
+};
+
+const GUEST_PERMISSION_LABELS:{id:GuestPermission;label:string;description:string}[]=[
+ {id:'discover',label:'Discover',description:'Browse the Discover feed'},
+ {id:'randoms',label:'Randoms',description:'Use Random matching'},
+ {id:'profileViewing',label:'Profile viewing',description:'Open other users profiles'},
+ {id:'search',label:'Search',description:'Search for users'},
+ {id:'follow',label:'Follow',description:'Follow other users'},
+ {id:'chat',label:'Chat',description:'Send and receive chat messages'},
+ {id:'audioCalls',label:'Audio calls',description:'Start and receive audio calls'},
+ {id:'videoCalls',label:'Video calls',description:'Start and receive video calls'},
+ {id:'liveViewing',label:'Live viewing',description:'Watch live streams'},
+ {id:'liveHosting',label:'Live hosting',description:'Start a live stream'},
+ {id:'gifts',label:'Virtual gifts',description:'Send and receive virtual gifts'},
+ {id:'coins',label:'Coins',description:'Access coin and wallet features'},
+ {id:'profileEditing',label:'Profile editing',description:'Edit Guest profile information'},
+ {id:'imageUploads',label:'Image uploads',description:'Upload profile images'}
+];
+
 const API='/api/admin';
+const PERMISSIONS:{id:Permission;label:string;description:string}[]=[
+ {id:'overview:view',label:'View Overview',description:'View platform statistics'},
+ {id:'users:view',label:'View Users',description:'Search and view user accounts'},
+ {id:'users:ban',label:'Ban Users',description:'Temporarily or permanently ban users'},
+ {id:'users:unban',label:'Unban Users',description:'Restore banned user accounts'},
+ {id:'users:delete',label:'Delete Users',description:'Permanently delete user accounts'},
+ {id:'coins:adjust',label:'Adjust Coins',description:'Add or deduct user coins'}
+];
+
 export default function Admin(){
  const [token,setToken]=useState(()=>sessionStorage.getItem('discover_admin_token')||'');
+ const [role,setRole]=useState<'admin'|'staff'>(()=>(sessionStorage.getItem('discover_admin_role') as 'admin'|'staff')||'admin');
+ const [permissions,setPermissions]=useState<string[]>(()=>{try{return JSON.parse(sessionStorage.getItem('discover_admin_permissions')||'["*"]');}catch{return ['*'];}});
+ const [loginMode,setLoginMode]=useState<'admin'|'staff'>('admin');
  const [email,setEmail]=useState(''),[password,setPassword]=useState('');
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
- const [section,setSection]=useState<'overview'|'users'>('overview');
+ const [section,setSection]=useState<'overview'|'users'|'staff'|'guest'>('overview');
+ const [guestSettings,setGuestSettings]=useState<GuestSettings>(DEFAULT_GUEST_SETTINGS);
+ const [guestBusy,setGuestBusy]=useState(false);
  const [stats,setStats]=useState({totalUsers:0,activeUsers:0,bannedUsers:0});
  const [users,setUsers]=useState<AdminUser[]>([]);
  const [query,setQuery]=useState('');
@@ -17,22 +84,335 @@ export default function Admin(){
  const [banMinutes,setBanMinutes]=useState('1440');
  const [banReason,setBanReason]=useState('');
  const [coinId,setCoinId]=useState(''),[coinAmount,setCoinAmount]=useState(''),[coinReason,setCoinReason]=useState(''),[coinKey,setCoinKey]=useState(''),[coinBusy,setCoinBusy]=useState(false);
+ const [staff,setStaff]=useState<Staff[]>([]);
+ const [staffModal,setStaffModal]=useState(false);
+ const [editingStaff,setEditingStaff]=useState<Staff|null>(null);
+ const [staffName,setStaffName]=useState(''),[staffEmail,setStaffEmail]=useState(''),[staffPassword,setStaffPassword]=useState('');
+ const [staffPermissions,setStaffPermissions]=useState<string[]>([]);
+ const [staffActive,setStaffActive]=useState(true);
+ const [staffBusy,setStaffBusy]=useState(false);
+
+ const can=(permission:string)=>role==='admin'||permissions.includes('*')||permissions.includes(permission);
  const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
- async function request(path:string,init:RequestInit={}){const r=await fetch(API+path,{...init,headers:{...headers,...(init.headers||{})}});const d=await r.json();if(!r.ok)throw new Error(d.error||'Request failed');return d;}
- async function load(){try{const d=await request('/overview');setStats(d);const u=await request('/users');setUsers(u.users||[]);}catch(e){setError(e instanceof Error?e.message:'Could not load admin data');if(String(e).includes('session'))logout();}}
- useEffect(()=>{if(token)load();},[token]);
- function logout(){sessionStorage.removeItem('discover_admin_token');setToken('');setStats({totalUsers:0,activeUsers:0,bannedUsers:0});}
- async function login(e:React.FormEvent){e.preventDefault();setBusy(true);setError('');try{const r=await fetch(API+'/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Login failed');sessionStorage.setItem('discover_admin_token',d.token);setToken(d.token);setPassword('');}catch(e){setError(e instanceof Error?e.message:'Login failed');}finally{setBusy(false);}}
- async function search(){try{const d=await request('/users?q='+encodeURIComponent(query));setUsers(d.users||[]);}catch(e){setError(e instanceof Error?e.message:'Search failed');}}
- async function ban(){if(!banId)return;try{await request('/users/'+banId+'/ban',{method:'POST',body:JSON.stringify({durationMinutes:banMinutes==='permanent'?null:Number(banMinutes),reason:banReason})});setBanId('');setBanReason('');await load();}catch(e){setError(e instanceof Error?e.message:'Ban failed');}}
- async function unban(id:string){try{await request('/users/'+id+'/unban',{method:'POST',body:'{}'});await load();}catch(e){setError(e instanceof Error?e.message:'Unban failed');}}
- async function removeUser(){if(!deleteUser||deleteConfirm!=='DELETE')return;setDeleteBusy(true);setError('');try{await request('/users/'+deleteUser.id,{method:'DELETE'});setDeleteUser(null);setDeleteConfirm('');await load();}catch(e){setError(e instanceof Error?e.message:'User deletion failed');}finally{setDeleteBusy(false);}}
- async function adjustCoins(e:React.FormEvent){e.preventDefault();if(!coinId||!coinKey)return;setCoinBusy(true);setError('');try{await request('/users/'+coinId+'/coins',{method:'POST',body:JSON.stringify({amount:Number(coinAmount),reason:coinReason,idempotencyKey:coinKey})});setCoinId('');setCoinAmount('');setCoinReason('');setCoinKey('');await load();}catch(e){setError(e instanceof Error?e.message:'Coin adjustment failed');}finally{setCoinBusy(false);}}
- if(!token)return <main className="admin-login"><form onSubmit={login}><div className="admin-logo">D</div><small>DISCOVER CONTROL CENTER</small><h1>Admin sign in</h1><p>Sign in with your private Super Admin credentials.</p><label>Email</label><input type="email" required autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)}/><label>Password</label><input type="password" required autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/>{error&&<p className="admin-error">{error}</p>}<button disabled={busy}>{busy?'Signing in…':'Sign in securely'}</button><a href="/">Return to Discover</a></form></main>;
- return <div className="admin-shell"><aside className="admin-side"><div className="admin-brand"><span>D</span><b>Discover Admin</b></div><small>CONTROL CENTER</small><button className={section==='overview'?'selected':''} onClick={()=>setSection('overview')}>▦ Overview</button><button className={section==='users'?'selected':''} onClick={()=>setSection('users')}>♙ Users</button><div className="admin-side-bottom"><span>Super Admin</span><button onClick={logout}>Sign out</button><a href="/">Open Discover ↗</a></div></aside><main className="admin-main"><header><div><small>DISCOVER / ADMIN</small><h1>{section==='overview'?'Overview':'User management'}</h1></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></header>{error&&<p className="admin-error">{error}</p>}
- {section==='overview'?<><div className="admin-cards"><article><small>TOTAL USERS</small><strong>{stats.totalUsers.toLocaleString()}</strong><span>Registered accounts</span></article><article><small>ACTIVE USERS</small><strong>{stats.activeUsers.toLocaleString()}</strong><span>Currently allowed</span></article><article><small>BANNED USERS</small><strong>{stats.bannedUsers.toLocaleString()}</strong><span>Restricted accounts</span></article></div><section className="admin-panel"><h2>Management modules</h2><p>Secure foundations are ready. The following modules will be added in the next implementation stages.</p><div className="admin-modules"><span>Advertisement control</span><span>Combined coin wallet</span><span>Agent & referral commissions</span><span>User reports</span><span>Live moderation</span><span>Admin activity log</span></div></section></>:<section className="admin-panel"><div className="admin-user-tools"><input placeholder="Search name, email or phone" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&search()}/><button onClick={search}>Search</button></div><div className="admin-table-wrap"><table><thead><tr><th>User</th><th>Contact</th><th>Coins</th><th>Status</th><th>Action</th></tr></thead><tbody>{users.map(u=><tr key={u.id}><td><b>{u.displayName||'Unnamed user'}</b><small>{u.id}</small></td><td>{u.email||u.phone||'—'}</td><td><b>{u.coinBalance.toLocaleString()}</b></td><td><i className={u.isActive?'status-on':'status-off'}/>{u.isActive?'Active':'Banned'}</td><td><button className="admin-unban" onClick={()=>{setCoinId(u.id);setCoinAmount('');setCoinReason('');setCoinKey(crypto.randomUUID());}}>Adjust coins</button> {u.isActive?<button className="admin-danger" onClick={()=>setBanId(u.id)}>Ban</button>:<button className="admin-unban" onClick={()=>unban(u.id)}>Unban</button>} <button className="admin-danger" onClick={()=>{setDeleteUser(u);setDeleteConfirm('');}}>Delete</button></td></tr>)}</tbody></table>{!users.length&&<p className="admin-muted">No users found.</p>}</div></section>}
- {deleteUser&&<div className="admin-modal-backdrop"><form className="admin-modal" onSubmit={e=>{e.preventDefault();removeUser();}}><h2>Delete user permanently?</h2><p>This permanently removes <b>{deleteUser.displayName||deleteUser.email||deleteUser.id}</b>, their login sessions and coin transaction records. This cannot be undone.</p><label>Type DELETE to confirm</label><input required autoComplete="off" value={deleteConfirm} onChange={e=>setDeleteConfirm(e.target.value)} placeholder="DELETE"/><div><button type="button" className="admin-cancel" disabled={deleteBusy} onClick={()=>{setDeleteUser(null);setDeleteConfirm('');}}>Cancel</button><button className="admin-danger" disabled={deleteBusy||deleteConfirm!=='DELETE'}>{deleteBusy?'Deleting…':'Delete permanently'}</button></div></form></div>}
- {coinId&&<div className="admin-modal-backdrop"><form className="admin-modal" onSubmit={adjustCoins}><h2>Adjust combined coin balance</h2><p>Use a positive number to add coins or a negative number to deduct coins.</p><label>Amount (+/-)</label><input type="number" step="1" min="-1000000" max="1000000" required value={coinAmount} onChange={e=>setCoinAmount(e.target.value)}/><label>Reason</label><textarea required minLength={1} maxLength={500} value={coinReason} onChange={e=>setCoinReason(e.target.value)} placeholder="Explain this adjustment"/><div><button type="button" className="admin-cancel" onClick={()=>setCoinId('')}>Cancel</button><button className="admin-unban" disabled={coinBusy||!Number(coinAmount)}>{coinBusy?'Saving…':'Confirm adjustment'}</button></div></form></div>}
- {banId&&<div className="admin-modal-backdrop"><form className="admin-modal" onSubmit={e=>{e.preventDefault();ban();}}><h2>Ban user</h2><label>Duration</label><select value={banMinutes} onChange={e=>setBanMinutes(e.target.value)}><option value="60">1 hour</option><option value="1440">24 hours</option><option value="10080">7 days</option><option value="43200">30 days</option><option value="permanent">Permanent</option></select><label>Reason</label><textarea value={banReason} onChange={e=>setBanReason(e.target.value)} maxLength={500} placeholder="Reason for moderation"/><div><button type="button" className="admin-cancel" onClick={()=>setBanId('')}>Cancel</button><button className="admin-danger">Confirm ban</button></div></form></div>}
- </main></div>;
+
+ async function request(path:string,init:RequestInit={}){
+  const r=await fetch(API+path,{...init,headers:{...headers,...(init.headers||{})}});
+  const d=await r.json();
+  if(!r.ok)throw new Error(d.error||'Request failed');
+  return d;
+ }
+
+ async function load(){
+  if(!token)return;
+  setError('');
+  try{
+   if(can('overview:view')){
+    const d=await request('/overview');
+    setStats({totalUsers:d.totalUsers||0,activeUsers:d.activeUsers||0,bannedUsers:d.bannedUsers||0});
+   }
+   if(can('users:view')){
+    const u=await request('/users');
+    setUsers(u.users||[]);
+   }
+   if(role==='admin'&&section==='staff'){
+    const d=await request('/staff');
+    setStaff(d.staff||[]);
+   }
+   if(role==='admin'&&section==='guest'){
+    const d=await request('/guest-settings');
+    if(d.settings)setGuestSettings({...DEFAULT_GUEST_SETTINGS,...d.settings,
+      permissions:{...DEFAULT_GUEST_SETTINGS.permissions,...d.settings.permissions}});
+   }
+  }catch(e){
+   const message=e instanceof Error?e.message:'Could not load admin data';
+   setError(message);
+   if(/session|unauthorized|expired/i.test(message))logout();
+  }
+ }
+
+ useEffect(()=>{if(token)load();},[token,role,permissions,section]);
+
+ function logout(){
+  if(token)fetch(API+'/logout',{method:'POST',headers:{Authorization:'Bearer '+token}}).catch(()=>{});
+  sessionStorage.removeItem('discover_admin_token');
+  sessionStorage.removeItem('discover_admin_role');
+  sessionStorage.removeItem('discover_admin_permissions');
+  setToken('');
+  setRole('admin');
+  setPermissions(['*']);
+  setStats({totalUsers:0,activeUsers:0,bannedUsers:0});
+  setUsers([]);
+  setStaff([]);
+  setSection('overview');
+ }
+
+ async function login(e:React.FormEvent){
+  e.preventDefault();setBusy(true);setError('');
+  try{
+   const endpoint=loginMode==='admin'?'/login':'/staff/login';
+   const r=await fetch(API+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password})});
+   const d=await r.json();
+   if(!r.ok)throw new Error(d.error||'Login failed');
+   const nextRole=d.role==='staff'?'staff':'admin';
+   const nextPermissions:string[]=Array.isArray(d.permissions)?d.permissions:(Array.isArray(d.staff?.permissions)?d.staff.permissions:nextRole==='admin'?['*']:[]);
+   sessionStorage.setItem('discover_admin_token',d.token);
+   sessionStorage.setItem('discover_admin_role',nextRole);
+   sessionStorage.setItem('discover_admin_permissions',JSON.stringify(nextPermissions));
+   setRole(nextRole);setPermissions(nextPermissions);setToken(d.token);setPassword('');
+   setSection(nextRole==='admin'?'overview':nextPermissions.includes('overview:view')?'overview':'users');
+  }catch(e){setError(e instanceof Error?e.message:'Login failed');}
+  finally{setBusy(false);}
+ }
+
+ function updateGuestPermission(key:GuestPermission,value:boolean){
+  setGuestSettings(old=>({...old,permissions:{...old.permissions,[key]:value}}));
+ }
+
+ async function saveGuestSettings(){
+  setGuestBusy(true);setError('');
+  try{
+   const d=await request('/guest-settings',{
+    method:'PUT',body:JSON.stringify(guestSettings)
+   });
+   if(d.settings)setGuestSettings({...DEFAULT_GUEST_SETTINGS,...d.settings,
+    permissions:{...DEFAULT_GUEST_SETTINGS.permissions,...d.settings.permissions}});
+  }catch(e){
+   setError(e instanceof Error?e.message:'Could not save Guest Settings');
+  }finally{
+   setGuestBusy(false);
+  }
+ }
+
+ async function search(){
+  try{const d=await request('/users?q='+encodeURIComponent(query));setUsers(d.users||[]);}
+  catch(e){setError(e instanceof Error?e.message:'Search failed');}
+ }
+ async function ban(){
+  if(!banId)return;
+  try{
+   await request('/users/'+banId+'/ban',{method:'POST',body:JSON.stringify({durationMinutes:banMinutes==='permanent'?null:Number(banMinutes),reason:banReason})});
+   setBanId('');setBanReason('');await load();
+  }catch(e){setError(e instanceof Error?e.message:'Ban failed');}
+ }
+ async function unban(id:string){
+  try{await request('/users/'+id+'/unban',{method:'POST',body:'{}'});await load();}
+  catch(e){setError(e instanceof Error?e.message:'Unban failed');}
+ }
+ async function removeUser(){
+  if(!deleteUser||deleteConfirm!=='DELETE')return;
+  setDeleteBusy(true);setError('');
+  try{await request('/users/'+deleteUser.id,{method:'DELETE'});setDeleteUser(null);setDeleteConfirm('');await load();}
+  catch(e){setError(e instanceof Error?e.message:'User deletion failed');}
+  finally{setDeleteBusy(false);}
+ }
+ async function adjustCoins(e:React.FormEvent){
+  e.preventDefault();if(!coinId||!coinKey)return;
+  setCoinBusy(true);setError('');
+  try{
+   await request('/users/'+coinId+'/coins',{method:'POST',body:JSON.stringify({amount:Number(coinAmount),reason:coinReason,idempotencyKey:coinKey})});
+   setCoinId('');setCoinAmount('');setCoinReason('');setCoinKey('');await load();
+  }catch(e){setError(e instanceof Error?e.message:'Coin adjustment failed');}
+  finally{setCoinBusy(false);}
+ }
+
+ function openCreateStaff(){
+  setEditingStaff(null);setStaffName('');setStaffEmail('');setStaffPassword('');
+  setStaffPermissions([]);setStaffActive(true);setStaffModal(true);
+ }
+ function openEditStaff(s:Staff){
+  setEditingStaff(s);setStaffName(s.name);setStaffEmail(s.email);setStaffPassword('');
+  setStaffPermissions(s.permissions||[]);setStaffActive(s.isActive);setStaffModal(true);
+ }
+ function togglePermission(p:string){
+  setStaffPermissions(old=>old.includes(p)?old.filter(x=>x!==p):[...old,p]);
+ }
+ async function saveStaff(e:React.FormEvent){
+  e.preventDefault();setStaffBusy(true);setError('');
+  try{
+   const body:Record<string,unknown>={name:staffName,email:staffEmail,permissions:staffPermissions,isActive:staffActive};
+   if(staffPassword)body.password=staffPassword;
+   if(!editingStaff&&!staffPassword)throw new Error('Password is required for a new Staff account.');
+   await request(editingStaff?'/staff/'+editingStaff.id:'/staff',{
+    method:editingStaff?'PATCH':'POST',body:JSON.stringify(body)
+   });
+   setStaffModal(false);await load();
+  }catch(e){setError(e instanceof Error?e.message:'Staff save failed');}
+  finally{setStaffBusy(false);}
+ }
+
+ if(!token)return <main className="admin-login"><form onSubmit={login}>
+  <div className="admin-logo">D</div><small>DISCOVER CONTROL CENTER</small>
+  <h1>{loginMode==='admin'?'Super Admin sign in':'Staff sign in'}</h1>
+  <p>{loginMode==='admin'?'Sign in with your private Super Admin credentials.':'Sign in using your Staff account credentials.'}</p>
+  <div className="admin-login-modes">
+   <button type="button" className={loginMode==='admin'?'active':''} onClick={()=>{setLoginMode('admin');setError('');}}>Super Admin</button>
+   <button type="button" className={loginMode==='staff'?'active':''} onClick={()=>{setLoginMode('staff');setError('');}}>Staff</button>
+  </div>
+  <label>Email</label><input type="email" required autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)}/>
+  <label>Password</label><input type="password" required autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/>
+  {error&&<p className="admin-error">{error}</p>}
+  <button disabled={busy}>{busy?'Signing in…':'Sign in securely'}</button>
+  <a href="/">Return to Discover</a>
+ </form></main>;
+
+ const visibleSections=[
+  ...(can('overview:view')?[{id:'overview' as const,label:'▦ Overview'}]:[]),
+  ...(can('users:view')?[{id:'users' as const,label:'♙ Users'}]:[]),
+  ...(role==='admin'?[{id:'staff' as const,label:'♧ Staff Management'},{id:'guest' as const,label:'♙ Guest Settings'}]:[])
+ ];
+
+ return <div className="admin-shell">
+  <aside className="admin-side">
+   <div className="admin-brand"><span>D</span><b>Discover Admin</b></div>
+   <small>CONTROL CENTER</small>
+   {visibleSections.map(item=><button key={item.id} className={section===item.id?'selected':''} onClick={()=>setSection(item.id)}>{item.label}</button>)}
+   <div className="admin-side-bottom">
+    <span>{role==='admin'?'Super Admin':'Staff Account'}</span>
+    <button onClick={logout}>Sign out</button><a href="/">Open Discover ↗</a>
+   </div>
+  </aside>
+  <main className="admin-main">
+   <header><div><small>DISCOVER / ADMIN</small><h1>{section==='overview'?'Overview':section==='users'?'User management':section==='staff'?'Staff management':'Guest Settings'}</h1></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></header>
+   {error&&<p className="admin-error">{error}</p>}
+
+   {role==='staff'&&visibleSections.length===0&&<section className="admin-panel">
+    <h2>No permissions assigned</h2>
+    <p>Your Staff account is active, but the Super Admin has not granted any Admin Panel permissions. Please contact the Super Admin.</p>
+   </section>}
+
+   {section==='overview'&&can('overview:view')&&<>
+    <div className="admin-cards">
+     <article><small>TOTAL USERS</small><strong>{stats.totalUsers.toLocaleString()}</strong><span>Registered accounts</span></article>
+     <article><small>ACTIVE USERS</small><strong>{stats.activeUsers.toLocaleString()}</strong><span>Currently allowed</span></article>
+     <article><small>BANNED USERS</small><strong>{stats.bannedUsers.toLocaleString()}</strong><span>Restricted accounts</span></article>
+    </div>
+    <section className="admin-panel"><h2>Management modules</h2><p>Secure foundations are ready. The following modules will be added in the next implementation stages.</p>
+     <div className="admin-modules"><span>Advertisement control</span><span>Combined coin wallet</span><span>Agent & referral commissions</span><span>User reports</span><span>Live moderation</span><span>Admin activity log</span></div>
+    </section>
+   </>}
+
+   {section==='users'&&can('users:view')&&<section className="admin-panel">
+    <div className="admin-user-tools"><input placeholder="Search name, email or phone" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&search()}/><button onClick={search}>Search</button></div>
+    <div className="admin-table-wrap"><table><thead><tr><th>User</th><th>Contact</th><th>Coins</th><th>Status</th><th>Action</th></tr></thead><tbody>
+     {users.map(u=><tr key={u.id}>
+      <td><b>{u.displayName||'Unnamed user'}</b><small>{u.id}</small></td>
+      <td>{u.email||u.phone||'—'}</td><td><b>{u.coinBalance.toLocaleString()}</b></td>
+      <td><i className={u.isActive?'status-on':'status-off'}/>{u.isActive?'Active':'Banned'}</td>
+      <td>
+       {can('coins:adjust')&&<button className="admin-unban" onClick={()=>{setCoinId(u.id);setCoinAmount('');setCoinReason('');setCoinKey(crypto.randomUUID());}}>Adjust coins</button>}
+       {' '}
+       {u.isActive&&can('users:ban')&&<button className="admin-danger" onClick={()=>setBanId(u.id)}>Ban</button>}
+       {!u.isActive&&can('users:unban')&&<button className="admin-unban" onClick={()=>unban(u.id)}>Unban</button>}
+       {' '}
+       {can('users:delete')&&<button className="admin-danger" onClick={()=>{setDeleteUser(u);setDeleteConfirm('');}}>Delete</button>}
+      </td>
+     </tr>)}
+    </tbody></table>{!users.length&&<p className="admin-muted">No users found.</p>}</div>
+   </section>}
+
+   {section==='staff'&&role==='admin'&&<section className="admin-panel">
+    <div className="admin-staff-heading"><div><h2>Staff accounts</h2><p>Create staff accounts and control their access to Admin Panel.</p></div><button className="admin-primary" onClick={openCreateStaff}>+ Create Staff</button></div>
+    <div className="admin-table-wrap"><table><thead><tr><th>Staff</th><th>Permissions</th><th>Status</th><th>Action</th></tr></thead><tbody>
+     {staff.map(s=><tr key={s.id}>
+      <td><b>{s.name}</b><small>{s.email}</small></td>
+      <td>{(s.permissions||[]).length} permissions</td>
+      <td><i className={s.isActive?'status-on':'status-off'}/>{s.isActive?'Active':'Inactive'}</td>
+      <td><button className="admin-unban" onClick={()=>openEditStaff(s)}>Edit</button></td>
+     </tr>)}
+    </tbody></table>{!staff.length&&<p className="admin-muted">No Staff accounts created yet.</p>}</div>
+   </section>}
+
+
+   {section==='guest'&&role==='admin'&&<section className="admin-panel admin-guest-settings">
+    <div className="admin-staff-heading">
+     <div><h2>Guest Account Settings</h2>
+      <p>Control Guest access, capabilities, session duration and usage limits. All permissions are disabled by default.</p>
+     </div>
+     <button className="admin-primary" disabled={guestBusy} onClick={saveGuestSettings}>{guestBusy?'Saving…':'Save Guest Settings'}</button>
+    </div>
+
+    <div className="admin-guest-master">
+     <label><input type="checkbox" checked={guestSettings.guestEnabled}
+      onChange={e=>setGuestSettings(old=>({...old,guestEnabled:e.target.checked}))}/>
+      <span><b>Enable Guest Accounts</b><small>Allow visitors to create temporary Guest accounts.</small></span>
+     </label>
+     <label><input type="checkbox" checked={guestSettings.upgradeEnabled}
+      onChange={e=>setGuestSettings(old=>({...old,upgradeEnabled:e.target.checked}))}/>
+      <span><b>Allow Upgrade to Full Account</b><small>Allow Guests to upgrade when the account conversion flow is implemented.</small></span>
+     </label>
+    </div>
+
+    <h3>Guest Permissions</h3>
+    <p>Each capability is independently controlled. Disabled permissions must be rejected by the backend.</p>
+    <div className="admin-guest-grid">
+     {GUEST_PERMISSION_LABELS.map(item=><label className="admin-permission" key={item.id}>
+      <input type="checkbox" checked={guestSettings.permissions[item.id]}
+       onChange={e=>updateGuestPermission(item.id,e.target.checked)}/>
+      <span><b>{item.label}</b><small>{item.description}</small></span>
+     </label>)}
+    </div>
+
+    <h3>Session & Usage Limits</h3>
+    <div className="admin-guest-limits">
+     <label>Session duration (minutes)
+      <input type="number" min="5" max="10080" value={guestSettings.sessionDurationMinutes}
+       onChange={e=>setGuestSettings(old=>({...old,sessionDurationMinutes:Number(e.target.value)}))}/>
+     </label>
+     <label>Profiles per day
+      <input type="number" min="0" max="100000" value={guestSettings.maxProfilesPerDay}
+       onChange={e=>setGuestSettings(old=>({...old,maxProfilesPerDay:Number(e.target.value)}))}/>
+     </label>
+     <label>Messages per minute
+      <input type="number" min="0" max="1000" value={guestSettings.maxMessagesPerMinute}
+       onChange={e=>setGuestSettings(old=>({...old,maxMessagesPerMinute:Number(e.target.value)}))}/>
+     </label>
+     <label>Messages per day
+      <input type="number" min="0" max="100000" value={guestSettings.maxMessagesPerDay}
+       onChange={e=>setGuestSettings(old=>({...old,maxMessagesPerDay:Number(e.target.value)}))}/>
+     </label>
+     <label>Requests per minute
+      <input type="number" min="1" max="10000" value={guestSettings.maxRequestsPerMinute}
+       onChange={e=>setGuestSettings(old=>({...old,maxRequestsPerMinute:Number(e.target.value)}))}/>
+     </label>
+    </div>
+    <p className="admin-muted">Note: These settings are stored by the backend. Guest login and server-side permission enforcement are separate implementation steps and are not activated by this page alone.</p>
+    <button className="admin-primary" disabled={guestBusy} onClick={saveGuestSettings}>{guestBusy?'Saving…':'Save Guest Settings'}</button>
+   </section>}
+
+   {staffModal&&<div className="admin-modal-backdrop"><form className="admin-modal admin-staff-modal" onSubmit={saveStaff}>
+    <h2>{editingStaff?'Edit Staff account':'Create Staff account'}</h2>
+    <label>Full name</label><input required maxLength={100} value={staffName} onChange={e=>setStaffName(e.target.value)}/>
+    <label>Email</label><input type="email" required value={staffEmail} onChange={e=>setStaffEmail(e.target.value)}/>
+    <label>{editingStaff?'New password (leave blank to keep current password)':'Password'}</label>
+    <input type="password" minLength={8} required={!editingStaff} autoComplete="new-password" value={staffPassword} onChange={e=>setStaffPassword(e.target.value)} placeholder={editingStaff?'Optional':'At least 8 characters'}/>
+    <div className="admin-permissions"><h3>Staff permissions</h3><p>Only selected permissions will be available to this Staff account.</p>
+     {PERMISSIONS.map(p=><label className="admin-permission" key={p.id}>
+      <input type="checkbox" checked={staffPermissions.includes(p.id)} onChange={()=>togglePermission(p.id)}/>
+      <span><b>{p.label}</b><small>{p.description}</small></span>
+     </label>)}
+    </div>
+    <label className="admin-staff-active"><input type="checkbox" checked={staffActive} onChange={e=>setStaffActive(e.target.checked)}/> Staff account active</label>
+    <div><button type="button" className="admin-cancel" disabled={staffBusy} onClick={()=>setStaffModal(false)}>Cancel</button><button className="admin-unban" disabled={staffBusy}>{staffBusy?'Saving…':editingStaff?'Save changes':'Create Staff'}</button></div>
+   </form></div>}
+
+   {deleteUser&&<div className="admin-modal-backdrop"><form className="admin-modal" onSubmit={e=>{e.preventDefault();removeUser();}}>
+    <h2>Delete user permanently?</h2><p>This permanently removes <b>{deleteUser.displayName||deleteUser.email||deleteUser.id}</b>, their login sessions and coin transaction records. This cannot be undone.</p>
+    <label>Type DELETE to confirm</label><input required autoComplete="off" value={deleteConfirm} onChange={e=>setDeleteConfirm(e.target.value)} placeholder="DELETE"/>
+    <div><button type="button" className="admin-cancel" disabled={deleteBusy} onClick={()=>{setDeleteUser(null);setDeleteConfirm('');}}>Cancel</button><button className="admin-danger" disabled={deleteBusy||deleteConfirm!=='DELETE'}>{deleteBusy?'Deleting…':'Delete permanently'}</button></div>
+   </form></div>}
+
+   {coinId&&<div className="admin-modal-backdrop"><form className="admin-modal" onSubmit={adjustCoins}>
+    <h2>Adjust combined coin balance</h2><p>Use a positive number to add coins or a negative number to deduct coins.</p>
+    <label>Amount (+/-)</label><input type="number" step="1" min="-1000000" max="1000000" required value={coinAmount} onChange={e=>setCoinAmount(e.target.value)}/>
+    <label>Reason</label><textarea required minLength={1} maxLength={500} value={coinReason} onChange={e=>setCoinReason(e.target.value)} placeholder="Explain this adjustment"/>
+    <div><button type="button" className="admin-cancel" onClick={()=>setCoinId('')}>Cancel</button><button className="admin-unban" disabled={coinBusy||!Number(coinAmount)}>{coinBusy?'Saving…':'Confirm adjustment'}</button></div>
+   </form></div>}
+
+   {banId&&<div className="admin-modal-backdrop"><form className="admin-modal" onSubmit={e=>{e.preventDefault();ban();}}>
+    <h2>Ban user</h2><label>Duration</label><select value={banMinutes} onChange={e=>setBanMinutes(e.target.value)}><option value="60">1 hour</option><option value="1440">24 hours</option><option value="10080">7 days</option><option value="43200">30 days</option><option value="permanent">Permanent</option></select>
+    <label>Reason</label><textarea value={banReason} onChange={e=>setBanReason(e.target.value)} maxLength={500} placeholder="Reason for moderation"/>
+    <div><button type="button" className="admin-cancel" onClick={()=>setBanId('')}>Cancel</button><button className="admin-danger">Confirm ban</button></div>
+   </form></div>}
+  </main>
+ </div>;
 }

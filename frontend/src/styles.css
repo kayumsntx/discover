@@ -59,3 +59,35 @@
 .profile-cover .avatar-fallback span{width:130px;height:130px}
 
 .person-bio{font-size:11px;line-height:1.45;color:#aab4c9;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+
+/* DISCOVER WELCOME SCREEN */
+.welcome-card{
+  width:min(440px,100%);
+  margin:55px auto;
+}
+.welcome-card h2{
+  margin:22px 0 8px;
+  font-size:27px;
+}
+.welcome-actions{
+  display:grid;
+  gap:12px;
+  margin-top:25px;
+}
+.welcome-actions button{
+  min-height:49px;
+}
+.welcome-actions button small{
+  font-size:10px;
+  opacity:.65;
+}
+.welcome-actions button:disabled{
+  opacity:.55;
+  cursor:not-allowed;
+}
+@media(max-width:620px){
+  .welcome-card{
+    margin:35px auto;
+    padding:25px 20px;
+  }
+}

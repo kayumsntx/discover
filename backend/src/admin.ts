@@ -1,7 +1,8 @@
 import {Router,Request,Response,NextFunction} from 'express';
 import mongoose,{Schema} from 'mongoose';
 import {unlink} from 'node:fs/promises';
-import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
+import {createHash,randomBytes,timingSafeEqual,scrypt as scryptCallback} from 'node:crypto';
+import {promisify} from 'node:util';
 
 const router=Router();
 let onUserDeleted:((userId:string)=>void)|null=null;
@@ -11,9 +12,81 @@ const AdminSession=mongoose.models.DiscoverAdminSession||mongoose.model('Discove
   expiresAt:{type:Date,required:true,expires:0}
 },{timestamps:true}));
 function userModel(){return mongoose.models.User||mongoose.model('User',new Schema({}, {strict:false,collection:'users'}));}
+const scrypt=promisify(scryptCallback);
+const Staff=mongoose.models.DiscoverStaff||mongoose.model('DiscoverStaff',new Schema({
+  name:{type:String,required:true,trim:true,maxlength:100},
+  email:{type:String,required:true,unique:true,lowercase:true,trim:true},
+  passwordHash:{type:String,required:true},
+  permissions:{type:[String],default:[]},
+  isActive:{type:Boolean,default:true}
+},{timestamps:true,collection:'discoverstaff'}));
+const StaffSession=mongoose.models.DiscoverStaffSession||mongoose.model('DiscoverStaffSession',new Schema({
+  staffId:{type:Schema.Types.ObjectId,required:true,index:true},
+  tokenHash:{type:String,required:true,unique:true},
+  expiresAt:{type:Date,required:true,expires:0}
+},{timestamps:true,collection:'discoverstaffsessions'}));
+const GuestSettingsSchema=new Schema({
+  key:{type:String,default:'global',unique:true},
+  guestEnabled:{type:Boolean,default:false},
+  permissions:{
+    discover:{type:Boolean,default:false},
+    randoms:{type:Boolean,default:false},
+    profileViewing:{type:Boolean,default:false},
+    search:{type:Boolean,default:false},
+    follow:{type:Boolean,default:false},
+    chat:{type:Boolean,default:false},
+    audioCalls:{type:Boolean,default:false},
+    videoCalls:{type:Boolean,default:false},
+    liveViewing:{type:Boolean,default:false},
+    liveHosting:{type:Boolean,default:false},
+    gifts:{type:Boolean,default:false},
+    coins:{type:Boolean,default:false},
+    profileEditing:{type:Boolean,default:false},
+    imageUploads:{type:Boolean,default:false}
+  },
+  sessionDurationMinutes:{type:Number,default:60,min:5,max:10080},
+  maxProfilesPerDay:{type:Number,default:100,min:0,max:100000},
+  maxMessagesPerMinute:{type:Number,default:10,min:0,max:1000},
+  maxMessagesPerDay:{type:Number,default:100,min:0,max:100000},
+  maxRequestsPerMinute:{type:Number,default:60,min:1,max:10000},
+  upgradeEnabled:{type:Boolean,default:false}
+},{timestamps:true,collection:'discoverguestsettings'});
+const GuestSettings=mongoose.models.DiscoverGuestSettings||
+  mongoose.model('DiscoverGuestSettings',GuestSettingsSchema);
+
+const GUEST_PERMISSION_KEYS=[
+  'discover','randoms','profileViewing','search','follow','chat',
+  'audioCalls','videoCalls','liveViewing','liveHosting','gifts',
+  'coins','profileEditing','imageUploads'
+] as const;
+const GUEST_LIMITS={
+  sessionDurationMinutes:{min:5,max:10080},
+  maxProfilesPerDay:{min:0,max:100000},
+  maxMessagesPerMinute:{min:0,max:1000},
+  maxMessagesPerDay:{min:0,max:100000},
+  maxRequestsPerMinute:{min:1,max:10000}
+} as const;
+
+const STAFF_PERMISSIONS=[
+  'overview:view','users:view','users:ban','users:unban',
+  'users:delete','coins:adjust'
+];
+async function makeStaffPassword(password:string){
+  const salt=randomBytes(16).toString('hex');
+  const key=await scrypt(password,salt,64) as Buffer;
+  return salt+':'+key.toString('hex');
+}
+async function checkStaffPassword(password:string,stored:string){
+  const [salt,keyHex]=stored.split(':');
+  if(!salt||!keyHex)return false;
+  const actual=await scrypt(password,salt,64) as Buffer;
+  const expected=Buffer.from(keyHex,'hex');
+  return actual.length===expected.length&&timingSafeEqual(actual,expected);
+}
+
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 function safeEqual(a:string,b:string){const x=Buffer.from(hash(a),'hex');const y=Buffer.from(hash(b),'hex');return timingSafeEqual(x,y);}
-type AdminRequest=Request&{adminAuthenticated?:boolean};
+type AdminRequest=Request&{adminAuthenticated?:boolean;actorType?:'admin'|'staff';actorId?:string;staffPermissions?:string[]};
 async function requireAdmin(req:AdminRequest,res:Response,next:NextFunction){
   try{
     const header=req.headers.authorization||'';
@@ -24,6 +97,111 @@ async function requireAdmin(req:AdminRequest,res:Response,next:NextFunction){
     req.adminAuthenticated=true;next();
   }catch{return res.status(500).json({error:'Admin authentication failed'});}
 }
+
+async function requirePermission(permission:string,req:AdminRequest,res:Response,next:NextFunction){
+  try{
+    const header=req.headers.authorization||'';
+    const token=header.startsWith('Bearer ')?header.slice(7):'';
+    if(!token)return res.status(401).json({error:'Admin or staff sign in required'});
+    const tokenHash=hash(token);
+    const admin=await AdminSession.findOne({tokenHash,expiresAt:{$gt:new Date()}}).select('_id');
+    if(admin){
+      req.adminAuthenticated=true;req.actorType='admin';req.actorId=String(admin._id);
+      return next();
+    }
+    const session:any=await StaffSession.findOne({tokenHash,expiresAt:{$gt:new Date()}}).select('staffId');
+    if(!session)return res.status(401).json({error:'Admin session expired'});
+    const staff:any=await Staff.findOne({_id:session.staffId,isActive:true}).select('name email permissions');
+    if(!staff)return res.status(403).json({error:'Staff account is inactive'});
+    const permissions=Array.isArray(staff.permissions)?staff.permissions:[];
+    if(!permissions.includes(permission))return res.status(403).json({error:'You do not have permission to perform this action'});
+    req.actorType='staff';req.actorId=String(staff._id);req.staffPermissions=permissions;
+    next();
+  }catch{return res.status(500).json({error:'Authentication failed'});}
+}
+const access=(permission:string)=>(req:AdminRequest,res:Response,next:NextFunction)=>requirePermission(permission,req,res,next);
+
+router.post('/staff/login',async(req,res)=>{
+  try{
+    const email=String(req.body.email||'').trim().toLowerCase();
+    const password=String(req.body.password||'');
+    if(!email||!password)return res.status(400).json({error:'Enter your email and password'});
+    const staff:any=await Staff.findOne({email}).select('passwordHash name email permissions isActive');
+    if(!staff||!await checkStaffPassword(password,staff.passwordHash))return res.status(401).json({error:'Invalid staff credentials'});
+    if(!staff.isActive)return res.status(403).json({error:'This staff account is deactivated'});
+    const token=randomBytes(32).toString('hex');
+    await StaffSession.create({staffId:staff._id,tokenHash:hash(token),expiresAt:new Date(Date.now()+12*60*60*1000)});
+    return res.json({token,expiresIn:43200,role:'staff',staff:{name:staff.name,email:staff.email,permissions:staff.permissions||[]}});
+  }catch(error){
+    console.error('[STAFF LOGIN ERROR]',error);
+    return res.status(500).json({error:'Staff sign in failed'});
+  }
+});
+
+router.get('/staff',requireAdmin,async(_req,res)=>{
+  const staff=await Staff.find({}).select('name email permissions isActive createdAt updatedAt').sort({createdAt:-1}).lean();
+  res.json({staff:staff.map((x:any)=>({id:String(x._id),name:x.name,email:x.email,permissions:x.permissions||[],isActive:x.isActive!==false,createdAt:x.createdAt||null}))});
+});
+router.post('/staff',requireAdmin,async(req,res)=>{
+  try{
+    const name=String(req.body.name||'').trim();
+    const email=String(req.body.email||'').trim().toLowerCase();
+    const password=String(req.body.password||'');
+    const permissions:string[]=Array.isArray(req.body.permissions)?[...new Set((req.body.permissions as unknown[]).map(String))]:[];
+    if(!name||name.length>100)return res.status(400).json({error:'Staff name is required (maximum 100 characters)'});
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)return res.status(400).json({error:'Enter a valid email address'});
+    if(password.length<8||password.length>200)return res.status(400).json({error:'Password must be 8–200 characters'});
+    if(permissions.some((x:string)=>!STAFF_PERMISSIONS.includes(x)))return res.status(400).json({error:'Invalid staff permission'});
+    const staff=await Staff.create({name,email,passwordHash:await makeStaffPassword(password),permissions,isActive:true});
+    return res.status(201).json({ok:true,staff:{id:String(staff._id),name:staff.name,email:staff.email,permissions:staff.permissions,isActive:staff.isActive}});
+  }catch(error:any){
+    if(error?.code===11000)return res.status(409).json({error:'A staff account with this email already exists'});
+    return res.status(500).json({error:'Could not create staff account'});
+  }
+});
+router.patch('/staff/:id',requireAdmin,async(req,res)=>{
+  try{
+    const id=String(req.params.id);
+    if(!mongoose.Types.ObjectId.isValid(id))return res.status(400).json({error:'Invalid staff id'});
+    const update:any={};
+    if(req.body.name!==undefined){
+      const name=String(req.body.name).trim();
+      if(!name||name.length>100)return res.status(400).json({error:'Invalid staff name'});
+      update.name=name;
+    }
+    if(req.body.email!==undefined){
+      const email=String(req.body.email).trim().toLowerCase();
+      if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)return res.status(400).json({error:'Invalid email address'});
+      update.email=email;
+    }
+    if(req.body.permissions!==undefined){
+      if(!Array.isArray(req.body.permissions))return res.status(400).json({error:'Permissions must be an array'});
+      const permissions:string[]=[...new Set((req.body.permissions as unknown[]).map(String))];
+      if(permissions.some((x:string)=>!STAFF_PERMISSIONS.includes(x)))return res.status(400).json({error:'Invalid staff permission'});
+      update.permissions=permissions;
+    }
+    if(req.body.isActive!==undefined){
+      if(typeof req.body.isActive!=='boolean')return res.status(400).json({error:'isActive must be boolean'});
+      update.isActive=req.body.isActive;
+    }
+    if(req.body.password!==undefined){
+      const password=String(req.body.password);
+      if(password.length<8||password.length>200)return res.status(400).json({error:'Password must be 8–200 characters'});
+      update.passwordHash=await makeStaffPassword(password);
+    }
+    if(!Object.keys(update).length)return res.status(400).json({error:'No changes supplied'});
+    const staff:any=await Staff.findByIdAndUpdate(id,{$set:update},{new:true,runValidators:true}).select('name email permissions isActive').lean();
+    if(!staff)return res.status(404).json({error:'Staff account not found'});
+    if(update.isActive===false||update.passwordHash||update.permissions){
+      await StaffSession.deleteMany({staffId:id});
+    }
+    return res.json({ok:true,staff:{id:String(staff._id),name:staff.name,email:staff.email,permissions:staff.permissions||[],isActive:staff.isActive!==false}});
+  }catch(error:any){
+    if(error?.code===11000)return res.status(409).json({error:'A staff account with this email already exists'});
+    return res.status(500).json({error:'Could not update staff account'});
+  }
+});
+
 router.post('/login',async(req,res)=>{
   const expectedEmail=process.env.DISCOVER_ADMIN_EMAIL||'';
   const expectedPassword=process.env.DISCOVER_ADMIN_PASSWORD||'';
@@ -33,20 +211,22 @@ router.post('/login',async(req,res)=>{
   if(!safeEqual(email,expectedEmail.trim().toLowerCase())||!safeEqual(password,expectedPassword))return res.status(401).json({error:'Invalid admin credentials'});
   const token=randomBytes(32).toString('hex');
   await AdminSession.create({tokenHash:hash(token),expiresAt:new Date(Date.now()+12*60*60*1000)});
-  res.json({token,expiresIn:43200});
+  res.json({token,expiresIn:43200,role:'admin',permissions:['*']});
 });
-router.post('/logout',requireAdmin,async(req,res)=>{
-  const token=(req.headers.authorization||'').slice(7);
-  await AdminSession.deleteOne({tokenHash:hash(token)});
+router.post('/logout',async(req,res)=>{
+  const token=(req.headers.authorization||'').replace(/^Bearer /,'');
+  if(!token)return res.status(401).json({error:'Sign in required'});
+  const tokenHash=hash(token);
+  await Promise.all([AdminSession.deleteOne({tokenHash}),StaffSession.deleteOne({tokenHash})]);
   res.json({ok:true});
 });
-router.get('/overview',requireAdmin,async(_req,res)=>{
+router.get('/overview',access('overview:view'),async(_req,res)=>{
   const [totalUsers,activeUsers,bannedUsers]=await Promise.all([
     userModel().countDocuments({}),userModel().countDocuments({isActive:{$ne:false}}),userModel().countDocuments({isActive:false})
   ]);
   res.json({totalUsers,activeUsers,bannedUsers,modules:{advertisements:'planned',coins:'combined_wallet',agents:'planned',reports:'planned',liveModeration:'planned'}});
 });
-router.get('/users',requireAdmin,async(req,res)=>{
+router.get('/users',access('users:view'),async(req,res)=>{
   const q=String(req.query.q||'').trim().slice(0,100);
   const page=Math.max(1,Math.min(10000,Number(req.query.page)||1));
   const filter:any={};
@@ -84,7 +264,7 @@ async function applyCoinAdjustment(ledger:any){
         {[operationKey]:{$add:[{$ifNull:['$coinBalance',0]},amount]}}
       ]}
     }}
-  ],{new:true}).select('coinBalance coinAppliedOps').lean();
+  ],{returnDocument:'after',updatePipeline:true}).select('coinBalance coinAppliedOps').lean();
   if(updated){
     const balance=Number(updated.coinAppliedOps?.[operationKey]??updated.coinBalance??0);
     await Ledger.updateOne({_id:ledger._id,status:'pending'},{$set:{balanceAfter:balance,status:'completed'}});
@@ -103,20 +283,20 @@ async function applyCoinAdjustment(ledger:any){
   await Ledger.updateOne({_id:ledger._id,status:'pending'},{$set:{status:'rejected'}});
   return {status:'insufficient' as const};
 }
-router.post('/users/:id/coins',requireAdmin,async(req,res)=>{
+router.post('/users/:id/coins',access('coins:adjust'),async(req:AdminRequest,res:Response)=>{
   const userId=String(req.params.id);
   if(!mongoose.Types.ObjectId.isValid(userId))return res.status(400).json({error:'Invalid user id'});
   const amount=Number(req.body.amount),reason=String(req.body.reason||'').trim(),idempotencyKey=String(req.body.idempotencyKey||'');
   if(!Number.isSafeInteger(amount)||amount===0||Math.abs(amount)>1000000)return res.status(400).json({error:'Amount must be a non-zero whole number between -1,000,000 and 1,000,000'});
   if(!reason||reason.length>500)return res.status(400).json({error:'A reason of 1–500 characters is required'});
   if(!/^[a-f0-9-]{16,80}$/i.test(idempotencyKey))return res.status(400).json({error:'Invalid idempotency key'});
-  const token=(req.headers.authorization||'').slice(7);
-  const session=await AdminSession.findOne({tokenHash:hash(token)}).select('_id');
-  if(!session)return res.status(401).json({error:'Admin session expired'});
+  const actorType=req.actorType||'admin';
+  const actorId=req.actorId||'';
+  if(!actorId)return res.status(401).json({error:'Admin session expired'});
   const Ledger=mongoose.model('DiscoverCoinTransaction');
   let ledger:any;
   try{
-    ledger=await Ledger.create({userId,amount,type:'admin_adjustment',reason,source:'admin_panel',actorType:'admin',actorId:String(session._id),idempotencyKey,status:'pending'});
+    ledger=await Ledger.create({userId,amount,type:'admin_adjustment',reason,source:'admin_panel',actorType,actorId,idempotencyKey,status:'pending'});
   }catch(error:any){
     if(error?.code!==11000)return res.status(500).json({error:'Could not create coin ledger entry'});
     ledger=await Ledger.findOne({userId,idempotencyKey}).lean();
@@ -130,7 +310,7 @@ router.post('/users/:id/coins',requireAdmin,async(req,res)=>{
   if(result.status==='insufficient')return res.status(400).json({error:'Insufficient coin balance'});
   return res.json({ok:true,duplicate:ledger.status==='completed',balance:result.balance,transactionId:String(ledger._id)});
 });
-router.post('/users/:id/ban',requireAdmin,async(req,res)=>{
+router.post('/users/:id/ban',access('users:ban'),async(req,res)=>{
   if(!mongoose.Types.ObjectId.isValid(String(req.params.id)))return res.status(400).json({error:'Invalid user id'});
   const minutes=req.body.durationMinutes===null?null:Number(req.body.durationMinutes);
   if(minutes!==null&&(!Number.isFinite(minutes)||minutes<1||minutes>525600))return res.status(400).json({error:'Ban duration must be between 1 minute and 365 days, or null for permanent'});
@@ -140,7 +320,7 @@ router.post('/users/:id/ban',requireAdmin,async(req,res)=>{
   if(!result.matchedCount)return res.status(404).json({error:'User not found'});
   res.json({ok:true,banUntil,permanent:minutes===null});
 });
-router.delete('/users/:id',requireAdmin,async(req,res)=>{
+router.delete('/users/:id',access('users:delete'),async(req,res)=>{
   const userId=String(req.params.id);
   if(!mongoose.Types.ObjectId.isValid(userId))return res.status(400).json({error:'Invalid user id'});
   try{
@@ -164,10 +344,79 @@ router.delete('/users/:id',requireAdmin,async(req,res)=>{
     return res.status(500).json({error:'Could not completely delete user. Check server logs and account state.'});
   }
 });
-router.post('/users/:id/unban',requireAdmin,async(req,res)=>{
+router.post('/users/:id/unban',access('users:unban'),async(req,res)=>{
   if(!mongoose.Types.ObjectId.isValid(String(req.params.id)))return res.status(400).json({error:'Invalid user id'});
   const result=await userModel().updateOne({_id:String(req.params.id)},{$set:{isActive:true,banUntil:null,banReason:''}});
   if(!result.matchedCount)return res.status(404).json({error:'User not found'});
   res.json({ok:true});
 });
+// Guest settings are Super Admin-only. Staff permissions never grant access here.
+router.get('/guest-settings',requireAdmin,async(_req,res)=>{
+  try{
+    const settings:any=await GuestSettings.findOneAndUpdate(
+      {key:'global'},
+      {$setOnInsert:{key:'global'}},
+      {new:true,upsert:true,setDefaultsOnInsert:true}
+    ).lean();
+    return res.json({settings});
+  }catch(error){
+    console.error('[GUEST SETTINGS LOAD ERROR]',error);
+    return res.status(500).json({error:'Could not load Guest Settings'});
+  }
+});
+
+router.put('/guest-settings',requireAdmin,async(req,res)=>{
+  try{
+    const body=req.body||{};
+    const update:any={};
+
+    if(body.guestEnabled!==undefined){
+      if(typeof body.guestEnabled!=='boolean')
+        return res.status(400).json({error:'guestEnabled must be boolean'});
+      update.guestEnabled=body.guestEnabled;
+    }
+
+    if(body.upgradeEnabled!==undefined){
+      if(typeof body.upgradeEnabled!=='boolean')
+        return res.status(400).json({error:'upgradeEnabled must be boolean'});
+      update.upgradeEnabled=body.upgradeEnabled;
+    }
+
+    if(body.permissions!==undefined){
+      if(!body.permissions||typeof body.permissions!=='object'||Array.isArray(body.permissions))
+        return res.status(400).json({error:'permissions must be an object'});
+      for(const key of Object.keys(body.permissions)){
+        if(!(GUEST_PERMISSION_KEYS as readonly string[]).includes(key))
+          return res.status(400).json({error:'Unknown Guest permission: '+key});
+        if(typeof body.permissions[key]!=='boolean')
+          return res.status(400).json({error:'Every Guest permission must be boolean'});
+        update['permissions.'+key]=body.permissions[key];
+      }
+    }
+
+    for(const [key,bounds] of Object.entries(GUEST_LIMITS)){
+      if(body[key]===undefined)continue;
+      const value=body[key];
+      if(typeof value!=='number'||!Number.isInteger(value)||
+         value<bounds.min||value>bounds.max)
+        return res.status(400).json({error:'Invalid value for '+key});
+      update[key]=value;
+    }
+
+    if(!Object.keys(update).length)
+      return res.status(400).json({error:'No valid Guest Settings changes supplied'});
+
+    const settings:any=await GuestSettings.findOneAndUpdate(
+      {key:'global'},
+      {$set:update,$setOnInsert:{key:'global'}},
+      {new:true,upsert:true,runValidators:true,setDefaultsOnInsert:true}
+    ).lean();
+
+    return res.json({ok:true,settings});
+  }catch(error){
+    console.error('[GUEST SETTINGS SAVE ERROR]',error);
+    return res.status(500).json({error:'Could not save Guest Settings'});
+  }
+});
+
 export default router;

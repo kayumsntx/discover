@@ -32,16 +32,17 @@ app.use('/api/uploads',express.static(uploadDir,{maxAge:'7d',immutable:true}));
 app.use(cors());
 app.use(express.json({limit:'1mb'}));
 app.use('/api/admin',adminRouter);
-const UserSchema=new Schema({email:{type:String,unique:true,sparse:true,lowercase:true,trim:true},phone:{type:String,unique:true,sparse:true,trim:true},passwordHash:{type:String,required:true},profile:{displayName:{type:String,default:''},avatarUrl:{type:String,default:''},gender:{type:String,enum:['male','female','other'],default:'other'},country:{type:String,default:''},language:{type:String,default:''},bio:{type:String,default:''},level:{type:String,default:'Lv1'},isComplete:{type:Boolean,default:false}},isActive:{type:Boolean,default:true},banUntil:{type:Date,default:null},banReason:{type:String,default:''},coinBalance:{type:Number,default:0},coinAppliedOps:{type:Schema.Types.Mixed,default:{}}},{timestamps:true});
+const UserSchema=new Schema({email:{type:String,unique:true,sparse:true,lowercase:true,trim:true},phone:{type:String,unique:true,sparse:true,trim:true},passwordHash:{type:String,required:true},accountType:{type:String,enum:['user','staff','admin'],default:'user',index:true},profile:{displayName:{type:String,default:''},avatarUrl:{type:String,default:''},gender:{type:String,enum:['male','female','other'],default:'other'},country:{type:String,default:''},language:{type:String,default:''},bio:{type:String,default:''},level:{type:String,default:'Lv1'},isComplete:{type:Boolean,default:false}},isActive:{type:Boolean,default:true},banUntil:{type:Date,default:null},banReason:{type:String,default:''},coinBalance:{type:Number,default:0},coinAppliedOps:{type:Schema.Types.Mixed,default:{}}},{timestamps:true});
 const SessionSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},tokenHash:{type:String,required:true,unique:true},expiresAt:{type:Date,required:true,expires:0}},{timestamps:true});
 const User=mongoose.model('User',UserSchema);
+const publicUserFilter=():any=>({$or:[{accountType:'user'},{accountType:{$exists:false}}]});
 const Session=mongoose.model('Session',SessionSchema);
 const CoinTransactionSchema=new Schema({
   userId:{type:Schema.Types.ObjectId,required:true,index:true},
   amount:{type:Number,required:true},balanceAfter:{type:Number,default:null},
   type:{type:String,enum:['admin_adjustment'],required:true},
   reason:{type:String,required:true,maxlength:500},source:{type:String,required:true},
-  actorType:{type:String,enum:['admin','system'],required:true},actorId:{type:String,required:true},
+  actorType:{type:String,enum:['admin','staff','system'],required:true},actorId:{type:String,required:true},
   idempotencyKey:{type:String,required:true},
   status:{type:String,enum:['pending','completed','rejected'],default:'pending',required:true}
 },{timestamps:true});
@@ -52,11 +53,11 @@ const tokenHash=(token:string)=>createHash('sha256').update(token).digest('hex')
 async function hashPassword(password:string){const salt=randomBytes(16).toString('hex');const key=await scrypt(password,salt,64) as Buffer;return salt+':'+key.toString('hex');}
 async function verifyPassword(password:string,stored:string){const [salt,keyHex]=stored.split(':');if(!salt||!keyHex)return false;const actual=await scrypt(password,salt,64) as Buffer;const expected=Buffer.from(keyHex,'hex');return actual.length===expected.length&&timingSafeEqual(actual,expected);}
 async function issueSession(userId:Types.ObjectId){const token=randomBytes(32).toString('hex');await Session.create({userId,tokenHash:tokenHash(token),expiresAt:new Date(Date.now()+30*24*60*60*1000)});return token;}
-async function auth(req:AuthedRequest,res:Response,next:NextFunction){try{const value=req.headers.authorization||'';const token=value.startsWith('Bearer ')?value.slice(7):'';if(!token)return res.status(401).json({error:'Sign in required'});const session=await Session.findOne({tokenHash:tokenHash(token),expiresAt:{$gt:new Date()}});if(!session)return res.status(401).json({error:'Session expired'});const account=await User.findById(session.userId).select('isActive banUntil');if(!account)return res.status(401).json({error:'Account not found'});if(!account.isActive){if(account.banUntil&&account.banUntil<=new Date()){await User.updateOne({_id:account._id},{$set:{isActive:true,banUntil:null,banReason:''}});}else{return res.status(403).json({error:'This account is suspended'});}}req.userId=session.userId;next();}catch{return res.status(500).json({error:'Authentication failed'});}}
+async function auth(req:AuthedRequest,res:Response,next:NextFunction){try{const value=req.headers.authorization||'';const token=value.startsWith('Bearer ')?value.slice(7):'';if(!token)return res.status(401).json({error:'Sign in required'});const session=await Session.findOne({tokenHash:tokenHash(token),expiresAt:{$gt:new Date()}});if(!session)return res.status(401).json({error:'Session expired'});const account=await User.findById(session.userId).select('isActive banUntil accountType');if(!account)return res.status(401).json({error:'Account not found'});if(account.accountType&&account.accountType!=='user')return res.status(403).json({error:'This account cannot use the user app'});if(!account.isActive){if(account.banUntil&&account.banUntil<=new Date()){await User.updateOne({_id:account._id},{$set:{isActive:true,banUntil:null,banReason:''}});}else{return res.status(403).json({error:'This account is suspended'});}}req.userId=session.userId;next();}catch{return res.status(500).json({error:'Authentication failed'});}}
 function publicProfile(user:any){return {id:String(user._id),displayName:user.profile.displayName,avatarUrl:user.profile.avatarUrl,gender:user.profile.gender||'other',country:user.profile.country,language:user.profile.language,bio:user.profile.bio,level:user.profile.level,isOnline:false,isLive:false};}
 app.get('/api/health',(_req,res)=>res.json({status:'ok',service:'discover-api',database:mongoose.connection.readyState===1?'connected':'not-connected'}));
-app.post('/api/auth/register',async(req,res)=>{try{const email=String(req.body.email||'').trim().toLowerCase();const phone=String(req.body.phone||'').trim();const password=String(req.body.password||'');if(!email&&!phone)return res.status(400).json({error:'Email or phone is required'});if(password.length<8)return res.status(400).json({error:'Password must be at least 8 characters'});const exists=await User.findOne(email?{email}:{phone});if(exists)return res.status(409).json({error:'Account already exists'});const user=await User.create({email:email||undefined,phone:phone||undefined,passwordHash:await hashPassword(password)});const token=await issueSession(user._id);return res.status(201).json({token,user:publicProfile(user)});}catch(error:any){if(error?.code===11000)return res.status(409).json({error:'Account already exists'});return res.status(500).json({error:'Could not create account'});}});
-app.post('/api/auth/login',async(req,res)=>{try{const identity=String(req.body.identity||'').trim().toLowerCase();const password=String(req.body.password||'');if(!identity||!password)return res.status(400).json({error:'Enter your email/phone and password'});const user=await User.findOne({$or:[{email:identity},{phone:identity}]});if(!user||!await verifyPassword(password,user.passwordHash))return res.status(401).json({error:'Incorrect login details'});if(!user.isActive){if(user.banUntil&&user.banUntil<=new Date()){await User.updateOne({_id:user._id},{$set:{isActive:true,banUntil:null,banReason:''}});}else{return res.status(403).json({error:'This account is suspended'});}}const token=await issueSession(user._id);return res.json({token,user:publicProfile(user)});}catch{return res.status(500).json({error:'Could not sign in'});}});
+app.post('/api/auth/register',async(req,res)=>{try{const email=String(req.body.email||'').trim().toLowerCase();const phone=String(req.body.phone||'').trim();const password=String(req.body.password||'');if(!email&&!phone)return res.status(400).json({error:'Email or phone is required'});if(password.length<8)return res.status(400).json({error:'Password must be at least 8 characters'});const exists=await User.findOne(email?{email}:{phone});if(exists)return res.status(409).json({error:'Account already exists'});const user=await User.create({email:email||undefined,phone:phone||undefined,passwordHash:await hashPassword(password),accountType:'user'});const token=await issueSession(user._id);return res.status(201).json({token,user:publicProfile(user)});}catch(error:any){if(error?.code===11000)return res.status(409).json({error:'Account already exists'});return res.status(500).json({error:'Could not create account'});}});
+app.post('/api/auth/login',async(req,res)=>{try{const identity=String(req.body.identity||'').trim().toLowerCase();const password=String(req.body.password||'');if(!identity||!password)return res.status(400).json({error:'Enter your email/phone and password'});const user=await User.findOne({$or:[{email:identity},{phone:identity}]});if(!user||!await verifyPassword(password,user.passwordHash))return res.status(401).json({error:'Incorrect login details'});if(user.accountType&&user.accountType!=='user')return res.status(403).json({error:'This account cannot sign in through the user app'});if(!user.isActive){if(user.banUntil&&user.banUntil<=new Date()){await User.updateOne({_id:user._id},{$set:{isActive:true,banUntil:null,banReason:''}});}else{return res.status(403).json({error:'This account is suspended'});}}const token=await issueSession(user._id);return res.json({token,user:publicProfile(user)});}catch{return res.status(500).json({error:'Could not sign in'});}});
 app.get('/api/auth/me',auth,async(req:AuthedRequest,res)=>{const user=await User.findById(req.userId);if(!user)return res.status(404).json({error:'Account not found'});res.json({user:publicProfile(user)});});
 app.get('/api/wallet',auth,async(req:AuthedRequest,res)=>{
   try{
@@ -82,8 +83,8 @@ app.post('/api/profile/avatar',auth,(req,res,next)=>{
 });
 
 app.patch('/api/profile',auth,async(req:AuthedRequest,res)=>{const displayName=String(req.body.displayName||'').trim();const country=String(req.body.country||'').trim();const language=String(req.body.language||'').trim();const bio=String(req.body.bio||'').trim();const avatarUrl=String(req.body.avatarUrl||'').trim();const gender=String(req.body.gender||'other').trim().toLowerCase();if(displayName.length<2||displayName.length>50)return res.status(400).json({error:'Name must be 2–50 characters'});if(bio.length>300)return res.status(400).json({error:'Bio must be 300 characters or less'});if(!['male','female','other'].includes(gender))return res.status(400).json({error:'Choose a valid gender'});if(avatarUrl&&!(/^https:\/\//i.test(avatarUrl)||/^\/api\/uploads\/[a-f0-9]{32}\.(?:jpg|png|webp)$/i.test(avatarUrl)))return res.status(400).json({error:'Profile image must be an uploaded image or HTTPS URL'});const user=await User.findByIdAndUpdate(req.userId,{$set:{'profile.displayName':displayName,'profile.country':country,'profile.language':language,'profile.bio':bio,'profile.avatarUrl':avatarUrl,'profile.gender':gender,'profile.isComplete':true}},{new:true});if(!user)return res.status(404).json({error:'Account not found'});res.json({user:publicProfile(user)});});
-app.get('/api/discover/profiles',async(req,res)=>{const limit=Math.min(Math.max(Number(req.query.limit)||30,1),60);const users=await User.find({'profile.isComplete':true,isActive:true}).sort({createdAt:-1}).limit(limit).select('profile createdAt');res.json({profiles:users.map(publicProfile)});});
-app.get('/api/profiles/:id',async(req,res)=>{if(!Types.ObjectId.isValid(req.params.id))return res.status(400).json({error:'Invalid profile id'});const user=await User.findOne({_id:req.params.id,'profile.isComplete':true,isActive:true}).select('profile');if(!user)return res.status(404).json({error:'Profile not found'});res.json({profile:publicProfile(user)});});
+app.get('/api/discover/profiles',async(req,res)=>{const limit=Math.min(Math.max(Number(req.query.limit)||30,1),60);const users=await User.find({$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true}]}).sort({createdAt:-1}).limit(limit).select('profile createdAt');res.json({profiles:users.map(publicProfile)});});
+app.get('/api/profiles/:id',async(req,res)=>{if(!Types.ObjectId.isValid(req.params.id))return res.status(400).json({error:'Invalid profile id'});const user=await User.findOne({$and:[publicUserFilter(),{_id:req.params.id,'profile.isComplete':true,isActive:true}]}).select('profile');if(!user)return res.status(404).json({error:'Profile not found'});res.json({profile:publicProfile(user)});});
 
 // Chat messages are deliberately stored in RAM only. No MongoDB chat model exists.
 type ChatMessage = {
@@ -204,8 +205,8 @@ chatWss.on('connection', ws => {
           return;
         }
 
-        const account = await User.findById(session.userId).select('_id isActive');
-        if (!account || !account.isActive) {
+        const account = await User.findById(session.userId).select('_id isActive accountType');
+        if (!account || !account.isActive || (account.accountType && account.accountType !== 'user')) {
           ws.close(4403, 'Account unavailable');
           return;
         }
@@ -231,9 +232,10 @@ chatWss.on('connection', ws => {
         }
 
         const peer = await User.findOne({
-          _id: peerId,
-          isActive: true,
-          'profile.isComplete': true
+          $and: [
+            publicUserFilter(),
+            {_id: peerId, isActive: true, 'profile.isComplete': true}
+          ]
         }).select('_id');
 
         if (!peer) {
@@ -293,9 +295,10 @@ chatWss.on('connection', ws => {
         }
 
         const recipient = await User.findOne({
-          _id: to,
-          isActive: true,
-          'profile.isComplete': true
+          $and: [
+            publicUserFilter(),
+            {_id: to, isActive: true, 'profile.isComplete': true}
+          ]
         }).select('_id');
 
         if (!recipient) {
