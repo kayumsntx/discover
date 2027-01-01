@@ -1,0 +1,113 @@
+import {Router,Request,Response,NextFunction} from 'express';
+import mongoose,{Schema,Types} from 'mongoose';
+
+type AuthRequest=Request&{userId?:Types.ObjectId;accountType?:string};
+type Middleware=(req:any,res:Response,next:NextFunction)=>unknown;
+const gifts=[
+  {id:'rose',name:'Rose',emoji:'🌹',coinCost:5},
+  {id:'heart',name:'Heart',emoji:'💖',coinCost:10},
+  {id:'coffee',name:'Coffee',emoji:'☕',coinCost:20},
+  {id:'crown',name:'Crown',emoji:'👑',coinCost:100},
+  {id:'diamond',name:'Diamond',emoji:'💎',coinCost:500}
+];
+const FollowSchema=new Schema({followerId:{type:Schema.Types.ObjectId,required:true},followingId:{type:Schema.Types.ObjectId,required:true}},{timestamps:true,collection:'discoverfollows'});
+FollowSchema.index({followerId:1,followingId:1},{unique:true});
+FollowSchema.index({followingId:1,createdAt:-1});
+const Follow=mongoose.models.DiscoverFollow||mongoose.model('DiscoverFollow',FollowSchema);
+const GuestWalletSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true},balance:{type:Number,default:0,min:0},appliedOps:{type:Schema.Types.Mixed,default:{}}},{timestamps:true,collection:'discoverguestwallets'});
+const GuestWallet=mongoose.models.DiscoverGuestWallet||mongoose.model('DiscoverGuestWallet',GuestWalletSchema);
+const GiftEventSchema=new Schema({senderId:{type:Schema.Types.ObjectId,required:true,index:true},recipientId:{type:Schema.Types.ObjectId,required:true,index:true},giftId:{type:String,required:true},giftName:{type:String,required:true},quantity:{type:Number,required:true,min:1,max:20},totalCoins:{type:Number,required:true},senderType:{type:String,enum:['user','guest'],required:true},idempotencyKey:{type:String,required:true}},{timestamps:true,collection:'discovergiftevents'});
+GiftEventSchema.index({senderId:1,idempotencyKey:1},{unique:true});
+const GiftEvent=mongoose.models.DiscoverGiftEvent||mongoose.model('DiscoverGiftEvent',GiftEventSchema);
+const GuestCoinTransactionSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},amount:{type:Number,required:true},balanceAfter:{type:Number,required:true},type:{type:String,enum:['gift_sent','admin_credit','admin_debit'],required:true},referenceId:{type:String,default:''},description:{type:String,required:true,maxlength:300}},{timestamps:true,collection:'discoverguestcointransactions'});
+const GuestCoinTransaction=mongoose.models.DiscoverGuestCoinTransaction||mongoose.model('DiscoverGuestCoinTransaction',GuestCoinTransactionSchema);
+const User=mongoose.models.User||mongoose.model('User',new Schema({accountType:String,profile:Schema.Types.Mixed,coinBalance:{type:Number,default:0}},{strict:false}));
+const CoinTransaction=mongoose.models.DiscoverCoinTransaction||mongoose.model('DiscoverCoinTransaction',new Schema({userId:Schema.Types.ObjectId,amount:Number,balanceAfter:Number,type:String,reason:String,source:String,actorType:String,actorId:String,idempotencyKey:String,status:String},{strict:false}));
+function validId(value:string){return Types.ObjectId.isValid(value);}
+export default function createFeatureRouter(auth:Middleware,guestPermission:(key:string)=>Middleware){
+ const router=Router();
+ router.get('/follows/:userId/status',auth,async(req:AuthRequest,res)=>{
+  const target=String(req.params.userId||'');
+  if(!validId(target))return res.status(400).json({error:'Invalid user id'});
+  if(target===String(req.userId))return res.json({following:false,isSelf:true});
+  const [following,counts]=await Promise.all([
+   Follow.exists({followerId:req.userId,followingId:target}),
+   Promise.all([Follow.countDocuments({followerId:target}),Follow.countDocuments({followingId:target})])
+  ]);
+  return res.json({following:!!following,followers:counts[1],followingCount:counts[0]});
+ });
+ router.post('/follows/:userId',auth,guestPermission('follow'),async(req:AuthRequest,res)=>{
+  const target=String(req.params.userId||'');
+  if(!validId(target)||target===String(req.userId))return res.status(400).json({error:'Invalid follow target'});
+  const account=await User.findOne({_id:target,accountType:{$ne:'guest'}}).select('_id');
+  if(!account)return res.status(404).json({error:'User not found'});
+  try{await Follow.create({followerId:req.userId,followingId:target});}
+  catch(error:any){if(error?.code!==11000)throw error;}
+  const followers=await Follow.countDocuments({followingId:target});
+  return res.status(201).json({ok:true,following:true,followers});
+ });
+ router.delete('/follows/:userId',auth,guestPermission('follow'),async(req:AuthRequest,res)=>{
+  const target=String(req.params.userId||'');
+  if(!validId(target))return res.status(400).json({error:'Invalid user id'});
+  await Follow.deleteOne({followerId:req.userId,followingId:target});
+  return res.json({ok:true,following:false});
+ });
+ router.get('/follows',auth,async(req:AuthRequest,res)=>{
+  const kind=String(req.query.type||'followers');
+  if(!['followers','following'].includes(kind))return res.status(400).json({error:'type must be followers or following'});
+  const filter=kind==='followers'?{followingId:req.userId}:{followerId:req.userId};
+  const rows=await Follow.find(filter).sort({createdAt:-1}).limit(100).lean();
+  const ids=rows.map((row:any)=>kind==='followers'?row.followerId:row.followingId);
+  const users=await User.find({_id:{$in:ids},accountType:{$ne:'guest'}}).select('profile').lean();
+  return res.json({users:users.map((u:any)=>({id:String(u._id),displayName:u.profile?.displayName||'',avatarUrl:u.profile?.avatarUrl||''}))});
+ });
+ router.get('/gifts',auth,guestPermission('gifts'),(_req,res)=>res.json({gifts}));
+ router.get('/wallet',auth,guestPermission('coins'),async(req:AuthRequest,res)=>{
+  if(req.accountType==='guest'){
+   const wallet:any=await GuestWallet.findOneAndUpdate({userId:req.userId},{$setOnInsert:{userId:req.userId,balance:0}},{new:true,upsert:true,setDefaultsOnInsert:true}).lean();
+   const transactions=await GuestCoinTransaction.find({userId:req.userId}).sort({createdAt:-1}).limit(50).lean();
+   return res.json({accountType:'guest',balance:Number(wallet.balance||0),transactions});
+  }
+  const user:any=await User.findById(req.userId).select('coinBalance').lean();
+  const transactions=await CoinTransaction.find({userId:req.userId,status:'completed'}).sort({createdAt:-1}).limit(50).lean();
+  return res.json({accountType:'user',balance:Number(user?.coinBalance||0),transactions});
+ });
+ router.post('/gifts/send',auth,guestPermission('gifts'),guestPermission('coins'),async(req:AuthRequest,res)=>{
+  const recipientId=String(req.body.recipientId||'');
+  const giftId=String(req.body.giftId||'');
+  const quantity=Number(req.body.quantity||1);
+  const idempotencyKey=String(req.body.idempotencyKey||'');
+  if(!validId(recipientId)||recipientId===String(req.userId))return res.status(400).json({error:'Invalid gift recipient'});
+  if(!Number.isInteger(quantity)||quantity<1||quantity>20)return res.status(400).json({error:'Quantity must be between 1 and 20'});
+  if(!/^[a-f0-9-]{16,80}$/i.test(idempotencyKey))return res.status(400).json({error:'A valid idempotency key is required'});
+  const gift=gifts.find(item=>item.id===giftId);
+  if(!gift)return res.status(404).json({error:'Gift not found'});
+  const recipient:any=await User.findOne({_id:recipientId,accountType:{$ne:'guest'},isActive:{$ne:false}}).select('_id');
+  if(!recipient)return res.status(404).json({error:'Recipient not found'});
+  const totalCoins=gift.coinCost*quantity;
+  let event:any;
+  try{
+   event=await GiftEvent.create({senderId:req.userId,recipientId,giftId,giftName:gift.name,quantity,totalCoins,senderType:req.accountType==='guest'?'guest':'user',idempotencyKey});
+  }catch(error:any){
+   if(error?.code!==11000)return res.status(500).json({error:'Could not create gift transaction'});
+   event=await GiftEvent.findOne({senderId:req.userId,idempotencyKey}).lean();
+   if(!event||event.giftId!==giftId||event.recipientId.toString()!==recipientId||event.quantity!==quantity)return res.status(409).json({error:'Idempotency key was already used'});
+   return res.json({ok:true,duplicate:true,gift:event});
+  }
+  if(req.accountType==='guest'){
+   const wallet:any=await GuestWallet.findOneAndUpdate({userId:req.userId,balance:{$gte:totalCoins}},{$inc:{balance:-totalCoins}},{new:true}).lean();
+   if(!wallet){await GiftEvent.deleteOne({_id:event._id});return res.status(402).json({error:'Insufficient Guest coins'});}
+   await GuestCoinTransaction.create({userId:req.userId,amount:-totalCoins,balanceAfter:wallet.balance,type:'gift_sent',referenceId:String(event._id),description:'Sent '+quantity+' '+gift.name+' gift(s)'});
+  }else{
+   const sender:any=await User.findOneAndUpdate({_id:req.userId,accountType:{$ne:'guest'},coinBalance:{$gte:totalCoins}},{$inc:{coinBalance:-totalCoins}},{new:true}).select('coinBalance').lean();
+   if(!sender){await GiftEvent.deleteOne({_id:event._id});return res.status(402).json({error:'Insufficient coins'});}
+   await CoinTransaction.create({userId:req.userId,amount:-totalCoins,balanceAfter:sender.coinBalance,type:'gift_sent',reason:'Sent '+quantity+' '+gift.name+' gift(s)',source:'gift',actorType:'system',actorId:'system',idempotencyKey:'gift-'+String(event._id),status:'completed'});
+  }
+  return res.status(201).json({ok:true,gift:event});
+ });
+ router.get('/gifts/received',auth,async(req:AuthRequest,res)=>{
+  const received=await GiftEvent.find({recipientId:req.userId}).sort({createdAt:-1}).limit(100).lean();
+  return res.json({gifts:received});
+ });
+ return router;
+}
