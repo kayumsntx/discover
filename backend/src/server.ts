@@ -384,9 +384,8 @@ chatWss.on('connection', ws => {
           if(guestPeer){
             const settings:any=await getGuestSettings();
             const activeGuestSession=await Session.findOne({userId:guestPeer._id,expiresAt:{$gt:new Date()}}).select('_id');
-            if(settings?.guestEnabled&&settings?.permissions?.chat===true&&activeGuestSession)peer=guestPeer;
+            if(settings?.guestEnabled&&settings?.permissions?.chat===true&&activeGuestSession&&chatMessages.has(conversationKey(userId,peerId)))peer=guestPeer;
           }else peer=await User.findOne({$and:[publicUserFilter(),{_id:peerId,isActive:true,'profile.isComplete':true}]}).select('_id');
-          if(peer&&String((peer as any).accountType||'')==='guest'&&!chatMessages.has(conversationKey(userId,peerId)))peer=null;
         }
 
         if (!peer) {
