@@ -3,7 +3,7 @@ import express,{Request,Response,NextFunction} from 'express';
 import multer from 'multer';
 import {mkdirSync} from 'node:fs';
 import {unlink} from 'node:fs/promises';
-import {extname} from 'node:path';
+import {extname,resolve} from 'node:path';
 import {createServer} from 'node:http';
 import {WebSocketServer,WebSocket} from 'ws';
 import cors from 'cors';
@@ -16,6 +16,22 @@ const scrypt=promisify(scryptCallback);
 const app=express();
 const uploadDir=process.env.DISCOVER_UPLOAD_DIR||'/srv/acis-data/discover/uploads';
 mkdirSync(uploadDir,{recursive:true});
+const verificationDir=resolve(process.env.DISCOVER_VERIFICATION_DIR||'/srv/acis-data/discover/verification-private');
+mkdirSync(verificationDir,{recursive:true});
+const verificationUpload=multer({
+  storage:multer.diskStorage({
+    destination:(_req,_file,cb)=>cb(null,verificationDir),
+    filename:(_req,file,cb)=>{
+      const extensions:Record<string,string>={'image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp'};
+      cb(null,randomBytes(24).toString('hex')+(extensions[file.mimetype]||extname(file.originalname).toLowerCase()));
+    }
+  }),
+  limits:{fileSize:5*1024*1024,files:2},
+  fileFilter:(_req,file,cb)=>{
+    if(['image/jpeg','image/png','image/webp'].includes(file.mimetype))cb(null,true);
+    else cb(new Error('Only JPG, PNG and WebP verification photos are allowed'));
+  }
+});
 const upload=multer({
   storage:multer.diskStorage({
     destination:(_req,_file,cb)=>cb(null,uploadDir),
@@ -34,7 +50,7 @@ app.use('/api/uploads',express.static(uploadDir,{maxAge:'7d',immutable:true}));
 app.use(cors());
 app.use(express.json({limit:'1mb'}));
 app.use('/api/admin',adminRouter);
-const UserSchema=new Schema({email:{type:String,unique:true,sparse:true,lowercase:true,trim:true},phone:{type:String,unique:true,sparse:true,trim:true},passwordHash:{type:String,required:false},accountType:{type:String,enum:['user','guest','staff','admin'],default:'user',index:true},profile:{displayName:{type:String,default:''},avatarUrl:{type:String,default:''},gender:{type:String,enum:['male','female','other'],default:'other'},country:{type:String,default:''},language:{type:String,default:''},bio:{type:String,default:''},birthday:{type:Date,default:null},level:{type:String,default:'Lv1'},isComplete:{type:Boolean,default:false}},referralCode:{type:String,unique:true,sparse:true,uppercase:true,trim:true,index:true},referredBy:{type:Schema.Types.ObjectId,default:null,index:true},referralCount:{type:Number,default:0,min:0},isActive:{type:Boolean,default:true},banUntil:{type:Date,default:null},banReason:{type:String,default:''},guestExpiresAt:{type:Date,default:null,index:true},coinBalance:{type:Number,default:0},coinAppliedOps:{type:Schema.Types.Mixed,default:{}}},{timestamps:true});
+const UserSchema=new Schema({email:{type:String,unique:true,sparse:true,lowercase:true,trim:true},phone:{type:String,unique:true,sparse:true,trim:true},passwordHash:{type:String,required:false},accountType:{type:String,enum:['user','guest','staff','admin'],default:'user',index:true},profile:{displayName:{type:String,default:''},avatarUrl:{type:String,default:''},gender:{type:String,enum:['male','female','other'],default:'other'},country:{type:String,default:''},language:{type:String,default:''},bio:{type:String,default:''},birthday:{type:Date,default:null},level:{type:String,default:'Lv1'},isComplete:{type:Boolean,default:false}},verification:{status:{type:String,enum:['unverified','pending','verified','rejected'],default:'unverified',index:true},ordinaryPhotoPath:{type:String,default:''},livePhotoPath:{type:String,default:''},submittedAt:{type:Date,default:null},reviewedAt:{type:Date,default:null},reviewedBy:{type:String,default:''},reviewNote:{type:String,default:''}},referralCode:{type:String,unique:true,sparse:true,uppercase:true,trim:true,index:true},referredBy:{type:Schema.Types.ObjectId,default:null,index:true},referralCount:{type:Number,default:0,min:0},isActive:{type:Boolean,default:true},banUntil:{type:Date,default:null},banReason:{type:String,default:''},guestExpiresAt:{type:Date,default:null,index:true},coinBalance:{type:Number,default:0},coinAppliedOps:{type:Schema.Types.Mixed,default:{}}},{timestamps:true});
 const SessionSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},tokenHash:{type:String,required:true,unique:true},expiresAt:{type:Date,required:true,expires:0}},{timestamps:true});
 const User=mongoose.model('User',UserSchema);
 const publicUserFilter=():any=>({$or:[{accountType:'user'},{accountType:{$exists:false}}]});
@@ -139,7 +155,7 @@ async function verifyPassword(password:string,stored:string){const [salt,keyHex]
 async function issueSession(userId:Types.ObjectId,durationMs=30*24*60*60*1000){const token=randomBytes(32).toString('hex');await Session.create({userId,tokenHash:tokenHash(token),expiresAt:new Date(Date.now()+durationMs)});return token;}
 async function auth(req:AuthedRequest,res:Response,next:NextFunction){try{const value=req.headers.authorization||'';const token=value.startsWith('Bearer ')?value.slice(7):'';if(!token)return res.status(401).json({error:'Sign in required'});const session=await Session.findOne({tokenHash:tokenHash(token),expiresAt:{$gt:new Date()}});if(!session)return res.status(401).json({error:'Session expired'});const account=await User.findById(session.userId).select('isActive banUntil accountType');if(!account)return res.status(401).json({error:'Account not found'});const accountType=String(account.accountType||'user');if(accountType==='guest'){const settings:any=await getGuestSettings();if(!settings?.guestEnabled)return res.status(403).json({error:'Guest access is currently disabled'});if(!await consumeGuestRequest(session.userId,Number(settings.maxRequestsPerMinute)||0))return res.status(429).json({error:'Guest request limit reached. Try again shortly.'});}else if(accountType!=='user'){return res.status(403).json({error:'This account cannot use the user app'});}if(!account.isActive){if(account.banUntil&&account.banUntil<=new Date()){await User.updateOne({_id:account._id},{$set:{isActive:true,banUntil:null,banReason:''}});}else{return res.status(403).json({error:'This account is suspended'});}}req.userId=session.userId;req.accountType=accountType;req.sessionExpiresAt=session.expiresAt;next();}catch{return res.status(500).json({error:'Authentication failed'});}}
 function publicUserId(user:any){return 'DC'+String(user._id).replace(/[^a-f0-9]/gi,'').toUpperCase();}
-function publicProfile(user:any){return {id:String(user._id),userId:publicUserId(user),displayName:user.profile.displayName,avatarUrl:user.profile.avatarUrl,gender:user.profile.gender||'other',country:user.profile.country,language:user.profile.language,bio:user.profile.bio,level:user.profile.level,referralCode:user.referralCode||'',referralCount:Number(user.referralCount||0),isOnline:false,isLive:false};}
+function publicProfile(user:any){return {id:String(user._id),userId:publicUserId(user),displayName:user.profile.displayName,avatarUrl:user.profile.avatarUrl,gender:user.profile.gender||'other',country:user.profile.country,language:user.profile.language,bio:user.profile.bio,level:user.profile.level,referralCode:user.referralCode||'',referralCount:Number(user.referralCount||0),verified:user.verification?.status==='verified',verificationStatus:user.verification?.status||'unverified',isOnline:false,isLive:false};}
 app.get('/api/health',(_req,res)=>res.json({status:'ok',service:'discover-api',database:mongoose.connection.readyState===1?'connected':'not-connected'}));
 app.post('/api/auth/guest',async(req,res)=>{try{const settings:any=await getGuestSettings();if(!settings?.guestEnabled)return res.status(403).json({error:'Guest access is currently disabled'});if(!consumeGuestCreation(req,Number(settings.maxRequestsPerMinute)||0))return res.status(429).json({error:'Guest creation rate limit reached. Try again shortly.'});const durationMinutes=Math.max(5,Math.min(10080,Number(settings.sessionDurationMinutes)||60));const guestName='Guest-'+randomBytes(3).toString('hex').toUpperCase();const user=await User.create({accountType:'guest',isActive:true,guestExpiresAt:new Date(Date.now()+durationMinutes*60*1000),coinBalance:0,profile:{displayName:guestName,isComplete:false}});const durationMs=durationMinutes*60*1000;const token=await issueSession(user._id,durationMs);const expiresAt=new Date(Date.now()+durationMs);return res.status(201).json({token,user:publicProfile(user),accountType:'guest',guest:{permissions:settings.permissions||{},upgradeEnabled:settings.upgradeEnabled===true,expiresAt}});}catch(error){console.error('[GUEST CREATE ERROR]',error);return res.status(500).json({error:'Could not create guest session'});}});
 app.post('/api/auth/guest/upgrade',auth,async(req:AuthedRequest,res)=>{
@@ -236,6 +252,33 @@ app.get('/api/wallet',auth,async(req:AuthedRequest,res)=>{
     if(!user)return res.status(404).json({error:'Account not found'});
     res.json({balance:Number(user.coinBalance||0),transactions});
   }catch{return res.status(500).json({error:'Could not load wallet'});}
+});
+function verificationStatus(user:any){return {status:user?.verification?.status||'unverified',submittedAt:user?.verification?.submittedAt||null,reviewedAt:user?.verification?.reviewedAt||null,reviewNote:user?.verification?.reviewNote||''};}
+app.get('/api/verification/status',auth,async(req:AuthedRequest,res)=>{
+  if(req.accountType==='guest')return res.status(403).json({error:'Guest accounts cannot submit profile verification'});
+  const user:any=await User.findById(req.userId).select('verification').lean();
+  if(!user)return res.status(404).json({error:'Account not found'});
+  return res.json({verification:verificationStatus(user)});
+});
+app.post('/api/verification/submit',auth,(req,res,next)=>{
+  if((req as AuthedRequest).accountType==='guest')return res.status(403).json({error:'Guest accounts cannot submit profile verification'});
+  verificationUpload.fields([{name:'ordinaryPhoto',maxCount:1},{name:'livePhoto',maxCount:1}])(req,res,(error:any)=>{
+    if(error)return res.status(400).json({error:error.message||'Verification upload failed'});
+    next();
+  });
+},async(req:AuthedRequest,res)=>{
+  const files=(req.files||{}) as Record<string,Express.Multer.File[]>;
+  const ordinary=files.ordinaryPhoto?.[0],live=files.livePhoto?.[0];
+  const cleanup=async()=>{for(const file of [ordinary,live])if(file)await unlink(file.path).catch(()=>undefined);};
+  if(!ordinary||!live){await cleanup();return res.status(400).json({error:'Upload both an ordinary photo and a live photo'});}
+  const user:any=await User.findById(req.userId).select('verification').lean();
+  if(!user){await cleanup();return res.status(404).json({error:'Account not found'});}
+  if(user.verification?.status==='verified'){await cleanup();return res.status(409).json({error:'Your profile is already verified'});}
+  if(user.verification?.status==='pending'){await cleanup();return res.status(409).json({error:'Your verification request is already under review'});}
+  const oldPaths=[user.verification?.ordinaryPhotoPath,user.verification?.livePhotoPath].filter(Boolean);
+  await User.updateOne({_id:req.userId},{$set:{verification:{status:'pending',ordinaryPhotoPath:ordinary.path,livePhotoPath:live.path,submittedAt:new Date(),reviewedAt:null,reviewedBy:'',reviewNote:''}}});
+  for(const oldPath of oldPaths)if(resolve(String(oldPath)).startsWith(verificationDir+'/'))await unlink(String(oldPath)).catch(()=>undefined);
+  return res.status(201).json({ok:true,verification:{status:'pending',submittedAt:new Date(),reviewedAt:null,reviewNote:''}});
 });
 app.post('/api/profile/avatar',auth,guestPermission('profileEditing'),guestPermission('imageUploads'),(req,res,next)=>{
   upload.single('avatar')(req,res,(error:any)=>{
