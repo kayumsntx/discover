@@ -341,7 +341,7 @@ router.delete('/users/:id',access('users:delete'),async(req,res)=>{
     const user:any=await User.findOne({_id:userId,$or:[{accountType:'user'},{accountType:{$exists:false}}]}).select('profile.avatarUrl').lean();
     if(!user)return res.status(404).json({error:'User not found'});
     // Disable the account first so it cannot be used while cleanup runs.
-    await User.updateOne({_id:userId},{$set:{isActive:false}});
+    await User.updateOne({_id:userId,$or:[{accountType:'user'},{accountType:{$exists:false}}]},{$set:{isActive:false}});
     await mongoose.model('Session').deleteMany({userId});
     await mongoose.model('DiscoverCoinTransaction').deleteMany({userId});
     if(mongoose.models.DiscoverGuestUsage)await mongoose.model('DiscoverGuestUsage').deleteMany({userId});
