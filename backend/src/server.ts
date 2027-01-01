@@ -224,7 +224,25 @@ app.get('/api/randoms/profile',auth,guestPermission('randoms'),async(req:AuthedR
   }
   res.json({profile:publicProfile(selected)});
 });
-app.get('/api/profiles/:id',auth,guestPermission('profileViewing'),async(req:AuthedRequest,res)=>{if(!Types.ObjectId.isValid(req.params.id))return res.status(400).json({error:'Invalid profile id'});let user:any=await User.findOne({$and:[publicUserFilter(),{_id:req.params.id,'profile.isComplete':true,isActive:true}]}).select('profile');if(!user&&req.accountType!=='guest'){const guest=await User.findOne({_id:req.params.id,accountType:'guest',isActive:true}).select('profile');if(guest&&chatMessages.has(conversationKey(String(req.userId),String(req.params.id)))){const settings:any=await getGuestSettings();const activeSession=await Session.findOne({userId:req.params.id,expiresAt:{$gt:new Date()}}).select('_id');if(settings?.guestEnabled&&settings?.permissions?.chat===true&&activeSession)user=guest;}}if(!user)return res.status(404).json({error:'Profile not found'});if(req.accountType==='guest'){const settings:any=await getGuestSettings();if(!await consumeGuestProfiles(req.userId!,1,Number(settings.maxProfilesPerDay)||0))return res.status(429).json({error:'Daily Guest profile viewing limit reached'});}res.json({profile:publicProfile(user)});});
+app.get('/api/profiles/:id',auth,guestPermission('profileViewing'),async(req:AuthedRequest,res)=>{
+  const profileId=String(req.params.id||'');
+  if(!Types.ObjectId.isValid(profileId))return res.status(400).json({error:'Invalid profile id'});
+  let user:any=await User.findOne({$and:[publicUserFilter(),{_id:profileId,'profile.isComplete':true,isActive:true}]}).select('profile');
+  if(!user&&req.accountType!=='guest'){
+    const guest=await User.findOne({_id:profileId,accountType:'guest',isActive:true}).select('profile');
+    if(guest&&chatMessages.has(conversationKey(String(req.userId),profileId))){
+      const settings:any=await getGuestSettings();
+      const activeSession=await Session.findOne({userId:profileId,expiresAt:{$gt:new Date()}}).select('_id');
+      if(settings?.guestEnabled&&settings?.permissions?.chat===true&&activeSession)user=guest;
+    }
+  }
+  if(!user)return res.status(404).json({error:'Profile not found'});
+  if(req.accountType==='guest'){
+    const settings:any=await getGuestSettings();
+    if(!await consumeGuestProfiles(req.userId!,1,Number(settings.maxProfilesPerDay)||0))return res.status(429).json({error:'Daily Guest profile viewing limit reached'});
+  }
+  res.json({profile:publicProfile(user)});
+});
 
 // Chat messages are deliberately stored in RAM only. No MongoDB chat model exists.
 type ChatMessage = {
