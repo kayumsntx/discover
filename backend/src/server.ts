@@ -50,6 +50,18 @@ GuestUsageSchema.index({userId:1,dayKey:1},{unique:true});
 const GuestUsage=mongoose.models.DiscoverGuestUsage||mongoose.model('DiscoverGuestUsage',GuestUsageSchema);
 const dayKeyNow=()=>new Date().toISOString().slice(0,10);
 const minuteKeyNow=()=>String(Math.floor(Date.now()/60000));
+const guestCreationWindows=new Map<string,{minute:string;count:number}>();
+function consumeGuestCreation(req:Request,limit:number){
+  if(limit<=0)return false;
+  const raw=String(req.headers['cf-connecting-ip']||req.ip||req.socket.remoteAddress||'unknown');
+  const key=createHash('sha256').update(raw).digest('hex');
+  const minute=minuteKeyNow();
+  const current=guestCreationWindows.get(key);
+  if(!current||current.minute!==minute){guestCreationWindows.set(key,{minute,count:1});return true;}
+  if(current.count>=limit)return false;
+  current.count++;return true;
+}
+setInterval(()=>{const minute=minuteKeyNow();for(const [key,value] of guestCreationWindows)if(value.minute!==minute)guestCreationWindows.delete(key);},120000).unref();
 async function ensureGuestUsage(userId:Types.ObjectId){
   try{return await GuestUsage.findOneAndUpdate({userId,dayKey:dayKeyNow()},{$setOnInsert:{userId,dayKey:dayKeyNow()}},{new:true,upsert:true,setDefaultsOnInsert:true});}
   catch(error:any){if(error?.code===11000)return GuestUsage.findOne({userId,dayKey:dayKeyNow()});throw error;}
@@ -126,7 +138,7 @@ async function issueSession(userId:Types.ObjectId,durationMs=30*24*60*60*1000){c
 async function auth(req:AuthedRequest,res:Response,next:NextFunction){try{const value=req.headers.authorization||'';const token=value.startsWith('Bearer ')?value.slice(7):'';if(!token)return res.status(401).json({error:'Sign in required'});const session=await Session.findOne({tokenHash:tokenHash(token),expiresAt:{$gt:new Date()}});if(!session)return res.status(401).json({error:'Session expired'});const account=await User.findById(session.userId).select('isActive banUntil accountType');if(!account)return res.status(401).json({error:'Account not found'});const accountType=String(account.accountType||'user');if(accountType==='guest'){const settings:any=await getGuestSettings();if(!settings?.guestEnabled)return res.status(403).json({error:'Guest access is currently disabled'});}else if(accountType!=='user'){return res.status(403).json({error:'This account cannot use the user app'});}if(!account.isActive){if(account.banUntil&&account.banUntil<=new Date()){await User.updateOne({_id:account._id},{$set:{isActive:true,banUntil:null,banReason:''}});}else{return res.status(403).json({error:'This account is suspended'});}}req.userId=session.userId;req.accountType=accountType;req.sessionExpiresAt=session.expiresAt;next();}catch{return res.status(500).json({error:'Authentication failed'});}}
 function publicProfile(user:any){return {id:String(user._id),displayName:user.profile.displayName,avatarUrl:user.profile.avatarUrl,gender:user.profile.gender||'other',country:user.profile.country,language:user.profile.language,bio:user.profile.bio,level:user.profile.level,isOnline:false,isLive:false};}
 app.get('/api/health',(_req,res)=>res.json({status:'ok',service:'discover-api',database:mongoose.connection.readyState===1?'connected':'not-connected'}));
-app.post('/api/auth/guest',async(_req,res)=>{try{const settings:any=await getGuestSettings();if(!settings?.guestEnabled)return res.status(403).json({error:'Guest access is currently disabled'});const durationMinutes=Math.max(5,Math.min(10080,Number(settings.sessionDurationMinutes)||60));const guestName='Guest-'+randomBytes(3).toString('hex').toUpperCase();const user=await User.create({accountType:'guest',isActive:true,coinBalance:0,profile:{displayName:guestName,isComplete:false}});const durationMs=durationMinutes*60*1000;const token=await issueSession(user._id,durationMs);const expiresAt=new Date(Date.now()+durationMs);return res.status(201).json({token,user:publicProfile(user),accountType:'guest',guest:{permissions:settings.permissions||{},upgradeEnabled:settings.upgradeEnabled===true,expiresAt}});}catch(error){console.error('[GUEST CREATE ERROR]',error);return res.status(500).json({error:'Could not create guest session'});}});
+app.post('/api/auth/guest',async(req,res)=>{try{const settings:any=await getGuestSettings();if(!settings?.guestEnabled)return res.status(403).json({error:'Guest access is currently disabled'});if(!consumeGuestCreation(req,Number(settings.maxRequestsPerMinute)||0))return res.status(429).json({error:'Guest creation rate limit reached. Try again shortly.'});const durationMinutes=Math.max(5,Math.min(10080,Number(settings.sessionDurationMinutes)||60));const guestName='Guest-'+randomBytes(3).toString('hex').toUpperCase();const user=await User.create({accountType:'guest',isActive:true,coinBalance:0,profile:{displayName:guestName,isComplete:false}});const durationMs=durationMinutes*60*1000;const token=await issueSession(user._id,durationMs);const expiresAt=new Date(Date.now()+durationMs);return res.status(201).json({token,user:publicProfile(user),accountType:'guest',guest:{permissions:settings.permissions||{},upgradeEnabled:settings.upgradeEnabled===true,expiresAt}});}catch(error){console.error('[GUEST CREATE ERROR]',error);return res.status(500).json({error:'Could not create guest session'});}});
 app.post('/api/auth/guest/upgrade',auth,async(req:AuthedRequest,res)=>{
   try{
     if(req.accountType!=='guest')return res.status(400).json({error:'Only Guest accounts can use this upgrade endpoint'});
@@ -461,7 +473,7 @@ chatWss.on('connection', ws => {
           if(guestRecipient){
             const settings:any=await getGuestSettings();
             const activeGuestSession=await Session.findOne({userId:guestRecipient._id,expiresAt:{$gt:new Date()}}).select('_id');
-            if(settings?.guestEnabled&&settings?.permissions?.chat===true&&activeGuestSession)recipient=guestRecipient;
+            if(settings?.guestEnabled&&settings?.permissions?.chat===true&&activeGuestSession&&chatMessages.has(conversationKey(userId,to)))recipient=guestRecipient;
           }
         }
 
