@@ -6,7 +6,7 @@ import {extname} from 'node:path';
 import {createServer} from 'node:http';
 import {WebSocketServer,WebSocket} from 'ws';
 import cors from 'cors';
-import adminRouter,{setAdminUserDeletionHook} from './admin.js';
+import adminRouter,{setAdminUserDeletionHook,getGuestSettings} from './admin.js';
 import mongoose,{Schema,Types} from 'mongoose';
 import {randomBytes,scrypt as scryptCallback,timingSafeEqual,createHash} from 'node:crypto';
 import {promisify} from 'node:util';
