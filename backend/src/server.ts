@@ -427,15 +427,9 @@ chatWss.on('connection', ws => {
           messageCount = 0;
         }
         messageCount++;
-        if (messageCount > 60) {
+        if (!isGuest && messageCount > 60) {
           sendSocket(ws, {type: 'error', error: 'Message rate limit reached. Try again shortly.'});
           return;
-        }
-        if(isGuest){
-          const settings:any=await getGuestSettings();
-          if(!await consumeGuestMessage(new Types.ObjectId(userId),Number(settings.maxMessagesPerMinute)||0,Number(settings.maxMessagesPerDay)||0)){
-            sendSocket(ws,{type:'error',error:'Guest message limit reached. Try again later.'});return;
-          }
         }
 
         const to = String(data.to || '');
@@ -463,6 +457,12 @@ chatWss.on('connection', ws => {
         if (!recipient) {
           sendSocket(ws, {type: 'error', error: 'Recipient not found'});
           return;
+        }
+        if(isGuest){
+          const settings:any=await getGuestSettings();
+          if(!await consumeGuestMessage(new Types.ObjectId(userId),Number(settings.maxMessagesPerMinute)||0,Number(settings.maxMessagesPerDay)||0)){
+            sendSocket(ws,{type:'error',error:'Guest message limit reached. Try again later.'});return;
+          }
         }
 
         cleanupExpiredMessages();
