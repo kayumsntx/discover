@@ -79,7 +79,7 @@ export default function App(){
   return ()=>URL.revokeObjectURL(url);
  },[avatarFile]);
  useEffect(()=>{
-  if(!token)return;
+  if(!token||(accountType==='guest'&&guestPermissions.chat!==true))return;
   const scheme=location.protocol==='https:'?'wss':'ws';
   const ws=new WebSocket(`${scheme}://${location.host}/api/chat`);
   chatSocket.current=ws;
@@ -130,7 +130,7 @@ export default function App(){
    if(chatSocket.current===ws)chatSocket.current=null;
    setChatConnected(false);
   };
- },[token]);
+ },[token,accountType,guestPermissions]);
 
  useEffect(()=>{
   if(page==='Chat'&&chat&&chatConnected&&chatSocket.current?.readyState===WebSocket.OPEN){
