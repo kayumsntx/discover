@@ -1,6 +1,7 @@
 import {Router,Request,Response,NextFunction} from 'express';
 import mongoose,{Schema} from 'mongoose';
 import {unlink} from 'node:fs/promises';
+import {resolve} from 'node:path';
 import {createHash,randomBytes,timingSafeEqual,scrypt as scryptCallback} from 'node:crypto';
 import {promisify} from 'node:util';
 
@@ -281,8 +282,7 @@ router.patch('/verification/:id/review',access('verification:review'),async(req:
   }catch(error){console.error('[VERIFICATION REVIEW ERROR]',error);return res.status(500).json({error:'Could not review verification request'});}
 });
 function requireVerificationPath(filePath:string,base:string){
-  const path=require('node:path') as typeof import('node:path');
-  const resolved=path.resolve(filePath),root=path.resolve(base)+path.sep;
+  const resolved=resolve(filePath),root=resolve(base)+ '/';
   return resolved.startsWith(root)?resolved:null;
 }
 async function applyCoinAdjustment(ledger:any){
