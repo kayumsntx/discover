@@ -14,7 +14,7 @@ const FollowSchema=new Schema({followerId:{type:Schema.Types.ObjectId,required:t
 FollowSchema.index({followerId:1,followingId:1},{unique:true});
 FollowSchema.index({followingId:1,createdAt:-1});
 const Follow=mongoose.models.DiscoverFollow||mongoose.model('DiscoverFollow',FollowSchema);
-const GuestWalletSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true},balance:{type:Number,default:0,min:0},appliedOps:{type:Schema.Types.Mixed,default:{}}},{timestamps:true,collection:'discoverguestwallets'});
+const GuestWalletSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,unique:true},balance:{type:Number,default:0,min:0},appliedOps:{type:Schema.Types.Mixed,default:{}}},{timestamps:true,collection:'discoverguestwallets'});
 const GuestWallet=mongoose.models.DiscoverGuestWallet||mongoose.model('DiscoverGuestWallet',GuestWalletSchema);
 const GiftEventSchema=new Schema({senderId:{type:Schema.Types.ObjectId,required:true,index:true},recipientId:{type:Schema.Types.ObjectId,required:true,index:true},giftId:{type:String,required:true},giftName:{type:String,required:true},quantity:{type:Number,required:true,min:1,max:20},totalCoins:{type:Number,required:true},senderType:{type:String,enum:['user','guest'],required:true},idempotencyKey:{type:String,required:true}},{timestamps:true,collection:'discovergiftevents'});
 GiftEventSchema.index({senderId:1,idempotencyKey:1},{unique:true});
