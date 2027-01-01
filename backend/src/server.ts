@@ -147,7 +147,7 @@ app.post('/api/auth/guest/upgrade',auth,async(req:AuthedRequest,res)=>{
     const phone=String(req.body.phone||'').trim();
     const password=String(req.body.password||'');
     if(!email&&!phone)return res.status(400).json({error:'Provide an email or phone number'});
-    if(email&&!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))return res.status(400).json({error:'Enter a valid email address'});
+    if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return res.status(400).json({error:'Enter a valid email address'});
     if(phone&&(phone.length<6||phone.length>25))return res.status(400).json({error:'Enter a valid phone number'});
     if(password.length<8||password.length>200)return res.status(400).json({error:'Password must be 8–200 characters'});
     const exists=await User.findOne({$or:[...(email?[{email}]:[]),...(phone?[{phone}]:[])]}).select('_id');
