@@ -74,7 +74,7 @@ async function consumeGuestRequest(userId:Types.ObjectId,limit:number){
   const result:any=await GuestUsage.findOneAndUpdate(
     {userId,dayKey:dayKeyNow(),$expr:{$lt:[{$cond:[{$eq:['$requestMinuteKey',minute]},{$ifNull:['$requestsThisMinute',0]},0]},limit]}},
     [{$set:{requestMinuteKey:minute,requestsThisMinute:{$cond:[{$eq:['$requestMinuteKey',minute]},{$add:[{$ifNull:['$requestsThisMinute',0]},1]},1]}}}],
-    {new:true}
+    {new:true,updatePipeline:true}
   ).lean();
   return !!result;
 }
@@ -103,7 +103,7 @@ async function consumeGuestMessage(userId:Types.ObjectId,minuteLimit:number,dayL
       messageMinuteKey:minute,
       messagesThisMinute:{$cond:[{$eq:['$messageMinuteKey',minute]},{$add:[{$ifNull:['$messagesThisMinute',0]},1]},1]}
     }}],
-    {new:true}
+    {new:true,updatePipeline:true}
   ).lean();
   return !!result;
 }
