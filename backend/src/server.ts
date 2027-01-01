@@ -273,14 +273,23 @@ app.get('/api/randoms/profile',auth,guestPermission('randoms'),async(req:AuthedR
     const settings:any=await getGuestSettings();
     if(settings?.permissions?.profileViewing!==true)return res.status(403).json({error:'Guest profile viewing is disabled'});
   }
-  const users=await User.find({$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true}]}).select('profile').limit(100).lean();
-  if(!users.length)return res.status(404).json({error:'No profiles available'});
-  const selected=users[Math.floor(Math.random()*users.length)];
+  const gender=String(req.query.gender||'').trim().toLowerCase();
+  const country=String(req.query.country||'').trim().toUpperCase();
+  const language=String(req.query.language||'').trim().slice(0,40);
+  const excluded=String(req.query.exclude||'').split(',').map(value=>value.trim()).filter(value=>Types.ObjectId.isValid(value)).slice(0,50);
+  if(gender&&!['male','female','other'].includes(gender))return res.status(400).json({error:'Invalid gender filter'});
+  if(country&&(country.length<2||country.length>3))return res.status(400).json({error:'Country filter must be a 2 or 3 character code'});
+  const match:any={$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true},{_id:{$nin:[req.userId,...excluded]}}]};
+  if(gender)match.$and.push({'profile.gender':gender});
+  if(country)match.$and.push({'profile.country':country});
+  if(language)match.$and.push({'profile.language':{$regex:language.replace(/[.*+?^${}()|[\]\\]/g,'\\u0024&'),$options:'i'}});
+  const users=await User.aggregate([{$match:match},{$sample:{size:1}},{$project:{profile:1,referralCode:1,referralCount:1}}]);
+  if(!users.length)return res.status(404).json({error:'No matching profiles found. Try changing your filters.'});
   if(req.accountType==='guest'){
     const settings:any=await getGuestSettings();
     if(!await consumeGuestProfiles(req.userId!,1,Number(settings.maxProfilesPerDay)||0))return res.status(429).json({error:'Daily Guest profile viewing limit reached'});
   }
-  res.json({profile:publicProfile(selected)});
+  return res.json({profile:publicProfile(users[0])});
 });
 app.get('/api/users/by-public-id/:publicId',auth,guestPermission('profileViewing'),async(req:AuthedRequest,res)=>{
   const publicId=String(req.params.publicId||'').trim().toUpperCase();
