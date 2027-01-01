@@ -91,3 +91,11 @@
     padding:25px 20px;
   }
 }
+
+/* Profile verification */
+.verification-panel{margin-top:24px;padding:18px;border:1px solid #8172f555;border-radius:14px;background:#8172f50d}
+.verification-panel h3{margin:8px 0}
+.verification-panel form{display:grid;gap:10px;margin-top:14px}
+.verification-panel input[type=file]{width:100%;padding:10px;border:1px solid #ffffff24;border-radius:9px;background:#10182b;color:inherit}
+.verified-label,.verified-badge{display:inline-flex;align-items:center;gap:5px;color:#72d9a3;font-weight:700}
+.verified-badge{font-size:11px;padding:4px 8px;border:1px solid #72d9a355;border-radius:999px;vertical-align:middle}
