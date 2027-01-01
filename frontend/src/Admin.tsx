@@ -42,14 +42,14 @@ const GUEST_PERMISSION_LABELS:{id:GuestPermission;label:string;description:strin
  {id:'randoms',label:'Randoms',description:'Use Random matching'},
  {id:'profileViewing',label:'Profile viewing',description:'Open other users profiles'},
  {id:'search',label:'Search',description:'Search for users'},
- {id:'follow',label:'Follow',description:'Permission reserved for the follow module'},
+ {id:'follow',label:'Follow',description:'Allow Guests to follow and unfollow full accounts'},
  {id:'chat',label:'Chat',description:'Send and receive chat messages'},
  {id:'audioCalls',label:'Audio calls',description:'Allow audio calls when the calling service is available'},
  {id:'videoCalls',label:'Video calls',description:'Allow video calls when the calling service is available'},
  {id:'liveViewing',label:'Live viewing',description:'Allow watching when live streaming is available'},
  {id:'liveHosting',label:'Live hosting',description:'Allow hosting when live streaming is available'},
- {id:'gifts',label:'Virtual gifts',description:'Allow gifts when the gift and wallet services are available'},
- {id:'coins',label:'Coins',description:'Reserved for a separate Guest coin ledger; not active yet'},
+ {id:'gifts',label:'Virtual gifts',description:'Allow Guests to send virtual gifts to full accounts'},
+ {id:'coins',label:'Guest coins',description:'Allow access to the separate Guest wallet and spend Guest coins'},
  {id:'profileEditing',label:'Profile editing',description:'Edit Guest profile information'},
  {id:'imageUploads',label:'Image uploads',description:'Upload profile images'}
 ];
@@ -375,7 +375,7 @@ export default function Admin(){
        onChange={e=>setGuestSettings(old=>({...old,maxRequestsPerMinute:Number(e.target.value)}))}/>
      </label>
     </div>
-    <p className="admin-muted">Guest permissions are enforced by the backend for the currently available modules. Calls, gifts, follow and live streaming remain unavailable until their core services are implemented. Guest coins remain blocked until a separate Guest ledger is built.</p>
+    <p className="admin-muted">Follow, virtual gifts and the separate Guest wallet APIs are now available. Audio/video calling and live streaming remain disabled until their dedicated real-time services are implemented. Guest coins cannot be recharged by Guests; Super Admin coin adjustments are handled separately.</p>
     <button className="admin-primary" disabled={guestBusy} onClick={saveGuestSettings}>{guestBusy?'Saving…':'Save Guest Settings'}</button>
    </section>}
 
