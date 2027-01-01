@@ -37,6 +37,76 @@ const SessionSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true
 const User=mongoose.model('User',UserSchema);
 const publicUserFilter=():any=>({$or:[{accountType:'user'},{accountType:{$exists:false}}]});
 const Session=mongoose.model('Session',SessionSchema);
+const GuestUsageSchema=new Schema({
+  userId:{type:Schema.Types.ObjectId,required:true,index:true},
+  dayKey:{type:String,required:true},
+  requestMinuteKey:{type:String,default:''},requestsThisMinute:{type:Number,default:0},
+  profilesViewed:{type:Number,default:0},
+  messageMinuteKey:{type:String,default:''},messagesThisMinute:{type:Number,default:0},
+  messagesToday:{type:Number,default:0},
+  expiresAt:{type:Date,default:()=>new Date(Date.now()+60*24*60*60*1000),expires:0}
+},{timestamps:true,collection:'discoverguestusage'});
+GuestUsageSchema.index({userId:1,dayKey:1},{unique:true});
+const GuestUsage=mongoose.models.DiscoverGuestUsage||mongoose.model('DiscoverGuestUsage',GuestUsageSchema);
+const dayKeyNow=()=>new Date().toISOString().slice(0,10);
+const minuteKeyNow=()=>String(Math.floor(Date.now()/60000));
+async function ensureGuestUsage(userId:Types.ObjectId){
+  try{return await GuestUsage.findOneAndUpdate({userId,dayKey:dayKeyNow()},{$setOnInsert:{userId,dayKey:dayKeyNow()}},{new:true,upsert:true,setDefaultsOnInsert:true});}
+  catch(error:any){if(error?.code===11000)return GuestUsage.findOne({userId,dayKey:dayKeyNow()});throw error;}
+}
+async function consumeGuestRequest(userId:Types.ObjectId,limit:number){
+  if(limit<=0)return false;
+  await ensureGuestUsage(userId);
+  const minute=minuteKeyNow();
+  const result:any=await GuestUsage.findOneAndUpdate(
+    {userId,dayKey:dayKeyNow(),$expr:{$lt:[{$cond:[{$eq:['$requestMinuteKey',minute]},{$ifNull:['$requestsThisMinute',0]},0]},limit]}},
+    [{$set:{requestMinuteKey:minute,requestsThisMinute:{$cond:[{$eq:['$requestMinuteKey',minute]},{$add:[{$ifNull:['$requestsThisMinute',0]},1]},1]}}}],
+    {new:true}
+  ).lean();
+  return !!result;
+}
+async function consumeGuestProfiles(userId:Types.ObjectId,amount:number,limit:number){
+  if(amount<=0)return true;
+  if(limit<=0)return false;
+  await ensureGuestUsage(userId);
+  const result=await GuestUsage.findOneAndUpdate(
+    {userId,dayKey:dayKeyNow(),profilesViewed:{$lte:limit-amount}},
+    {$inc:{profilesViewed:amount}},
+    {new:true}
+  );
+  return !!result;
+}
+async function consumeGuestMessage(userId:Types.ObjectId,minuteLimit:number,dayLimit:number){
+  if(minuteLimit<=0||dayLimit<=0)return false;
+  await ensureGuestUsage(userId);
+  const minute=minuteKeyNow();
+  const result:any=await GuestUsage.findOneAndUpdate(
+    {userId,dayKey:dayKeyNow(),$expr:{$and:[
+      {$lt:[{$ifNull:['$messagesToday',0]},dayLimit]},
+      {$lt:[{$cond:[{$eq:['$messageMinuteKey',minute]},{$ifNull:['$messagesThisMinute',0]},0]},minuteLimit]}
+    ]}},
+    [{$set:{
+      messagesToday:{$add:[{$ifNull:['$messagesToday',0]},1]},
+      messageMinuteKey:minute,
+      messagesThisMinute:{$cond:[{$eq:['$messageMinuteKey',minute]},{$add:[{$ifNull:['$messagesThisMinute',0]},1]},1]}
+    }}],
+    {new:true}
+  ).lean();
+  return !!result;
+}
+function guestPermission(permission:string){
+  return async(req:AuthedRequest,res:Response,next:NextFunction)=>{
+    if(req.accountType!=='guest')return next();
+    try{
+      const settings:any=await getGuestSettings();
+      if(!settings?.guestEnabled||settings?.permissions?.[permission]!==true)
+        return res.status(403).json({error:'This Guest capability is disabled by the Super Admin',permission});
+      const allowed=await consumeGuestRequest(req.userId!,Number(settings.maxRequestsPerMinute)||0);
+      if(!allowed)return res.status(429).json({error:'Guest request limit reached. Try again shortly.'});
+      next();
+    }catch(error){console.error('[GUEST REQUEST LIMIT ERROR]',error);return res.status(500).json({error:'Could not validate Guest usage'});}
+  };
+}
 const CoinTransactionSchema=new Schema({
   userId:{type:Schema.Types.ObjectId,required:true,index:true},
   amount:{type:Number,required:true},balanceAfter:{type:Number,default:null},
@@ -57,6 +127,31 @@ async function auth(req:AuthedRequest,res:Response,next:NextFunction){try{const 
 function publicProfile(user:any){return {id:String(user._id),displayName:user.profile.displayName,avatarUrl:user.profile.avatarUrl,gender:user.profile.gender||'other',country:user.profile.country,language:user.profile.language,bio:user.profile.bio,level:user.profile.level,isOnline:false,isLive:false};}
 app.get('/api/health',(_req,res)=>res.json({status:'ok',service:'discover-api',database:mongoose.connection.readyState===1?'connected':'not-connected'}));
 app.post('/api/auth/guest',async(_req,res)=>{try{const settings:any=await getGuestSettings();if(!settings?.guestEnabled)return res.status(403).json({error:'Guest access is currently disabled'});const durationMinutes=Math.max(5,Math.min(10080,Number(settings.sessionDurationMinutes)||60));const guestName='Guest-'+randomBytes(3).toString('hex').toUpperCase();const user=await User.create({accountType:'guest',isActive:true,coinBalance:0,profile:{displayName:guestName,isComplete:false}});const durationMs=durationMinutes*60*1000;const token=await issueSession(user._id,durationMs);const expiresAt=new Date(Date.now()+durationMs);return res.status(201).json({token,user:publicProfile(user),accountType:'guest',guest:{permissions:settings.permissions||{},upgradeEnabled:settings.upgradeEnabled===true,expiresAt}});}catch(error){console.error('[GUEST CREATE ERROR]',error);return res.status(500).json({error:'Could not create guest session'});}});
+app.post('/api/auth/guest/upgrade',auth,async(req:AuthedRequest,res)=>{
+  try{
+    if(req.accountType!=='guest')return res.status(400).json({error:'Only Guest accounts can use this upgrade endpoint'});
+    const settings:any=await getGuestSettings();
+    if(!settings?.guestEnabled||settings?.upgradeEnabled!==true)return res.status(403).json({error:'Guest account upgrade is disabled by the Super Admin'});
+    const email=String(req.body.email||'').trim().toLowerCase();
+    const phone=String(req.body.phone||'').trim();
+    const password=String(req.body.password||'');
+    if(!email&&!phone)return res.status(400).json({error:'Provide an email or phone number'});
+    if(email&&!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))return res.status(400).json({error:'Enter a valid email address'});
+    if(phone&&(phone.length<6||phone.length>25))return res.status(400).json({error:'Enter a valid phone number'});
+    if(password.length<8||password.length>200)return res.status(400).json({error:'Password must be 8–200 characters'});
+    const exists=await User.findOne({$or:[...(email?[{email}]:[]),...(phone?[{phone}]:[])]}).select('_id');
+    if(exists)return res.status(409).json({error:'An account already uses this email or phone'});
+    const user=await User.findOneAndUpdate({_id:req.userId,accountType:'guest'},{$set:{accountType:'user',email:email||undefined,phone:phone||undefined,passwordHash:await hashPassword(password)}},{new:true});
+    if(!user)return res.status(409).json({error:'Guest account could not be upgraded'});
+    await Session.deleteMany({userId:req.userId});
+    const token=await issueSession(user._id);
+    return res.json({ok:true,token,user:publicProfile(user),accountType:'user'});
+  }catch(error:any){
+    if(error?.code===11000)return res.status(409).json({error:'An account already uses this email or phone'});
+    console.error('[GUEST UPGRADE ERROR]',error);
+    return res.status(500).json({error:'Could not upgrade Guest account'});
+  }
+});
 app.post('/api/auth/register',async(req,res)=>{try{const email=String(req.body.email||'').trim().toLowerCase();const phone=String(req.body.phone||'').trim();const password=String(req.body.password||'');if(!email&&!phone)return res.status(400).json({error:'Email or phone is required'});if(password.length<8)return res.status(400).json({error:'Password must be at least 8 characters'});const exists=await User.findOne(email?{email}:{phone});if(exists)return res.status(409).json({error:'Account already exists'});const user=await User.create({email:email||undefined,phone:phone||undefined,passwordHash:await hashPassword(password),accountType:'user'});const token=await issueSession(user._id);return res.status(201).json({token,user:publicProfile(user)});}catch(error:any){if(error?.code===11000)return res.status(409).json({error:'Account already exists'});return res.status(500).json({error:'Could not create account'});}});
 app.post('/api/auth/login',async(req,res)=>{try{const identity=String(req.body.identity||'').trim().toLowerCase();const password=String(req.body.password||'');if(!identity||!password)return res.status(400).json({error:'Enter your email/phone and password'});const user=await User.findOne({$or:[{email:identity},{phone:identity}]});if(!user||!user.passwordHash||!await verifyPassword(password,user.passwordHash))return res.status(401).json({error:'Incorrect login details'});if(user.accountType&&user.accountType!=='user')return res.status(403).json({error:'This account cannot sign in through the user app'});if(!user.isActive){if(user.banUntil&&user.banUntil<=new Date()){await User.updateOne({_id:user._id},{$set:{isActive:true,banUntil:null,banReason:''}});}else{return res.status(403).json({error:'This account is suspended'});}}const token=await issueSession(user._id);return res.json({token,user:publicProfile(user)});}catch{return res.status(500).json({error:'Could not sign in'});}});
 app.get('/api/auth/me',auth,async(req:AuthedRequest,res)=>{const user=await User.findById(req.userId);if(!user)return res.status(404).json({error:'Account not found'});res.json({user:publicProfile(user),accountType:req.accountType||'user',sessionExpiresAt:req.sessionExpiresAt||null});});
@@ -71,7 +166,7 @@ app.get('/api/wallet',auth,async(req:AuthedRequest,res)=>{
     res.json({balance:Number(user.coinBalance||0),transactions});
   }catch{return res.status(500).json({error:'Could not load wallet'});}
 });
-app.post('/api/profile/avatar',auth,async(req:AuthedRequest,res,next)=>{if(req.accountType==='guest'){const settings:any=await getGuestSettings();if(!settings?.permissions?.imageUploads||!settings?.permissions?.profileEditing)return res.status(403).json({error:'Guest profile image uploads are disabled'});}next();},(req,res,next)=>{
+app.post('/api/profile/avatar',auth,guestPermission('profileEditing'),guestPermission('imageUploads'),(req,res,next)=>{
   upload.single('avatar')(req,res,(error:any)=>{
     if(error)return res.status(400).json({error:error.message||'Image upload failed'});
     next();
@@ -84,9 +179,39 @@ app.post('/api/profile/avatar',auth,async(req:AuthedRequest,res,next)=>{if(req.a
   res.json({avatarUrl,user:publicProfile(user)});
 });
 
-app.patch('/api/profile',auth,async(req:AuthedRequest,res)=>{if(req.accountType==='guest'){const settings:any=await getGuestSettings();if(!settings?.permissions?.profileEditing)return res.status(403).json({error:'Guest profile editing is disabled'});}const displayName=String(req.body.displayName||'').trim();const country=String(req.body.country||'').trim();const language=String(req.body.language||'').trim();const bio=String(req.body.bio||'').trim();const avatarUrl=String(req.body.avatarUrl||'').trim();const gender=String(req.body.gender||'other').trim().toLowerCase();if(displayName.length<2||displayName.length>50)return res.status(400).json({error:'Name must be 2–50 characters'});if(bio.length>300)return res.status(400).json({error:'Bio must be 300 characters or less'});if(!['male','female','other'].includes(gender))return res.status(400).json({error:'Choose a valid gender'});if(avatarUrl&&!(/^https:\/\//i.test(avatarUrl)||/^\/api\/uploads\/[a-f0-9]{32}\.(?:jpg|png|webp)$/i.test(avatarUrl)))return res.status(400).json({error:'Profile image must be an uploaded image or HTTPS URL'});const user=await User.findByIdAndUpdate(req.userId,{$set:{'profile.displayName':displayName,'profile.country':country,'profile.language':language,'profile.bio':bio,'profile.avatarUrl':avatarUrl,'profile.gender':gender,'profile.isComplete':true}},{new:true});if(!user)return res.status(404).json({error:'Account not found'});res.json({user:publicProfile(user)});});
-app.get('/api/discover/profiles',async(req,res)=>{const limit=Math.min(Math.max(Number(req.query.limit)||30,1),60);const users=await User.find({$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true}]}).sort({createdAt:-1}).limit(limit).select('profile createdAt');res.json({profiles:users.map(publicProfile)});});
-app.get('/api/profiles/:id',async(req,res)=>{if(!Types.ObjectId.isValid(req.params.id))return res.status(400).json({error:'Invalid profile id'});const user=await User.findOne({$and:[publicUserFilter(),{_id:req.params.id,'profile.isComplete':true,isActive:true}]}).select('profile');if(!user)return res.status(404).json({error:'Profile not found'});res.json({profile:publicProfile(user)});});
+app.patch('/api/profile',auth,guestPermission('profileEditing'),async(req:AuthedRequest,res)=>{const displayName=String(req.body.displayName||'').trim();const country=String(req.body.country||'').trim();const language=String(req.body.language||'').trim();const bio=String(req.body.bio||'').trim();const avatarUrl=String(req.body.avatarUrl||'').trim();const gender=String(req.body.gender||'other').trim().toLowerCase();if(displayName.length<2||displayName.length>50)return res.status(400).json({error:'Name must be 2–50 characters'});if(bio.length>300)return res.status(400).json({error:'Bio must be 300 characters or less'});if(!['male','female','other'].includes(gender))return res.status(400).json({error:'Choose a valid gender'});if(avatarUrl&&!(/^https:\/\//i.test(avatarUrl)||/^\/api\/uploads\/[a-f0-9]{32}\.(?:jpg|png|webp)$/i.test(avatarUrl)))return res.status(400).json({error:'Profile image must be an uploaded image or HTTPS URL'});const user=await User.findByIdAndUpdate(req.userId,{$set:{'profile.displayName':displayName,'profile.country':country,'profile.language':language,'profile.bio':bio,'profile.avatarUrl':avatarUrl,'profile.gender':gender,'profile.isComplete':true}},{new:true});if(!user)return res.status(404).json({error:'Account not found'});res.json({user:publicProfile(user)});});
+app.get('/api/discover/profiles',auth,guestPermission('discover'),async(req:AuthedRequest,res)=>{
+  const limit=Math.min(Math.max(Number(req.query.limit)||30,1),60);
+  const q=String(req.query.q||'').trim().slice(0,80);
+  if(req.accountType==='guest'&&q){
+    const settings:any=await getGuestSettings();
+    if(settings?.permissions?.search!==true)return res.status(403).json({error:'Guest search is disabled'});
+  }
+  const filter:any={$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true}]};
+  if(q){const safe=q.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\app.get('/api/discover/profiles',async(req,res)=>{const limit=Math.min(Math.max(Number(req.query.limit)||30,1),60);const users=await User.find({$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true}]}).sort({createdAt:-1}).limit(limit).select('profile createdAt');res.json({profiles:users.map(publicProfile)});});');filter.$and.push({$or:[{'profile.displayName':{$regex:safe,$options:'i'}},{'profile.country':{$regex:safe,$options:'i'}},{'profile.language':{$regex:safe,$options:'i'}}]});}
+  const users=await User.find(filter).sort({createdAt:-1}).limit(limit).select('profile createdAt');
+  if(req.accountType==='guest'){
+    const settings:any=await getGuestSettings();
+    const allowed=await consumeGuestProfiles(req.userId!,users.length,Number(settings.maxProfilesPerDay)||0);
+    if(!allowed)return res.status(429).json({error:'Daily Guest profile viewing limit reached'});
+  }
+  res.json({profiles:users.map(publicProfile)});
+});
+app.get('/api/randoms/profile',auth,guestPermission('randoms'),async(req:AuthedRequest,res)=>{
+  if(req.accountType==='guest'){
+    const settings:any=await getGuestSettings();
+    if(settings?.permissions?.profileViewing!==true)return res.status(403).json({error:'Guest profile viewing is disabled'});
+  }
+  const users=await User.find({$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true}]}).select('profile').limit(100).lean();
+  if(!users.length)return res.status(404).json({error:'No profiles available'});
+  const selected=users[Math.floor(Math.random()*users.length)];
+  if(req.accountType==='guest'){
+    const settings:any=await getGuestSettings();
+    if(!await consumeGuestProfiles(req.userId!,1,Number(settings.maxProfilesPerDay)||0))return res.status(429).json({error:'Daily Guest profile viewing limit reached'});
+  }
+  res.json({profile:publicProfile(selected)});
+});
+app.get('/api/profiles/:id',auth,guestPermission('profileViewing'),async(req:AuthedRequest,res)=>{if(!Types.ObjectId.isValid(req.params.id))return res.status(400).json({error:'Invalid profile id'});const user=await User.findOne({$and:[publicUserFilter(),{_id:req.params.id,'profile.isComplete':true,isActive:true}]}).select('profile');if(!user)return res.status(404).json({error:'Profile not found'});if(req.accountType==='guest'){const settings:any=await getGuestSettings();if(!await consumeGuestProfiles(req.userId!,1,Number(settings.maxProfilesPerDay)||0))return res.status(429).json({error:'Daily Guest profile viewing limit reached'});}res.json({profile:publicProfile(user)});});
 
 // Chat messages are deliberately stored in RAM only. No MongoDB chat model exists.
 type ChatMessage = {
