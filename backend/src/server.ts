@@ -259,7 +259,8 @@ async function cleanupExpiredGuestAccounts(){
     await Session.deleteMany({userId:guest._id});
     await GuestUsage.deleteMany({userId:guest._id});
     await User.deleteOne({_id:guest._id,accountType:'guest',guestExpiresAt:{$lte:new Date()}});
-    onUserDeleted?.(userId);
+    for(const [key,messages] of chatMessages){const remaining=messages.filter(message=>message.from!==userId&&message.to!==userId);if(remaining.length)chatMessages.set(key,remaining);else chatMessages.delete(key);}
+    const sockets=socketsByUser.get(userId);if(sockets){for(const ws of sockets)ws.close(4403,'Guest session expired');socketsByUser.delete(userId);}
     const avatar=String(guest.profile?.avatarUrl||'');
     const match=avatar.match(/^\/api\/uploads\/([a-f0-9]{32}\.(?:jpg|png|webp))$/i);
     if(match)await unlink(uploadDir+'/'+match[1]).catch(()=>undefined);
