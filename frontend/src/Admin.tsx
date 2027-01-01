@@ -4,7 +4,8 @@ import './admin.css';
 type AdminUser={id:string;email:string;phone:string;displayName:string;avatarUrl:string;isActive:boolean;coinBalance:number;createdAt:string|null};
 type Staff={id:string;name:string;email:string;permissions:string[];isActive:boolean;createdAt?:string};
 type GuestAccount={id:string;displayName:string;isActive:boolean;expiresAt:string|null;createdAt:string|null;balance:number};
-type Permission='overview:view'|'users:view'|'users:ban'|'users:unban'|'users:delete'|'coins:adjust';
+type Permission='overview:view'|'users:view'|'users:ban'|'users:unban'|'users:delete'|'coins:adjust'|'verification:view'|'verification:review';
+type VerificationRequest={id:string;displayName:string;email:string;phone:string;status:string;submittedAt:string|null;reviewedAt:string|null;reviewNote:string};
 
 type GuestPermission=
  'discover'|'randoms'|'profileViewing'|'search'|'follow'|'chat'|
@@ -62,7 +63,9 @@ const PERMISSIONS:{id:Permission;label:string;description:string}[]=[
  {id:'users:ban',label:'Ban Users',description:'Temporarily or permanently ban users'},
  {id:'users:unban',label:'Unban Users',description:'Restore banned user accounts'},
  {id:'users:delete',label:'Delete Users',description:'Permanently delete user accounts'},
- {id:'coins:adjust',label:'Adjust Coins',description:'Add or deduct user coins'}
+ {id:'coins:adjust',label:'Adjust Coins',description:'Add or deduct user coins'},
+ {id:'verification:view',label:'View verification requests',description:'View submitted identity verification photos and statuses'},
+ {id:'verification:review',label:'Review verification requests',description:'Approve or reject profile verification'}
 ];
 
 export default function Admin(){
@@ -72,13 +75,16 @@ export default function Admin(){
  const [loginMode,setLoginMode]=useState<'admin'|'staff'>('admin');
  const [email,setEmail]=useState(''),[password,setPassword]=useState('');
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
- const [section,setSection]=useState<'overview'|'users'|'staff'|'guest'>('overview');
+ const [section,setSection]=useState<'overview'|'users'|'staff'|'guest'|'verification'>('overview');
  const [guestSettings,setGuestSettings]=useState<GuestSettings>(DEFAULT_GUEST_SETTINGS);
  const [guestBusy,setGuestBusy]=useState(false);
  const [guestAccounts,setGuestAccounts]=useState<GuestAccount[]>([]);
  const [guestWalletId,setGuestWalletId]=useState(''),[guestCoinAmount,setGuestCoinAmount]=useState(''),[guestCoinReason,setGuestCoinReason]=useState(''),[guestCoinKey,setGuestCoinKey]=useState(''),[guestCoinBusy,setGuestCoinBusy]=useState(false);
  const [stats,setStats]=useState({totalUsers:0,activeUsers:0,bannedUsers:0});
  const [users,setUsers]=useState<AdminUser[]>([]);
+ const [verificationRequests,setVerificationRequests]=useState<VerificationRequest[]>([]);
+ const [verificationNotes,setVerificationNotes]=useState<Record<string,string>>({});
+ const [verificationBusy,setVerificationBusy]=useState('');
  const [query,setQuery]=useState('');
  const [banId,setBanId]=useState('');
  const [deleteUser,setDeleteUser]=useState<AdminUser|null>(null);
@@ -120,6 +126,10 @@ export default function Admin(){
    if(role==='admin'&&section==='staff'){
     const d=await request('/staff');
     setStaff(d.staff||[]);
+   }
+   if(can('verification:view')&&section==='verification'){
+    const d=await request('/verification/requests?status=pending');
+    setVerificationRequests(d.requests||[]);
    }
    if(role==='admin'&&section==='guest'){
     const [settings,guestData]=await Promise.all([request('/guest-settings'),request('/guest-users')]);
@@ -219,6 +229,25 @@ export default function Admin(){
   finally{setGuestCoinBusy(false);}
  }
 
+ async function reviewVerification(id:string,decision:'verified'|'rejected'){
+  const note=(verificationNotes[id]||'').trim();
+  if(decision==='rejected'&&!note){setError('Add a review note when rejecting a verification request.');return;}
+  setVerificationBusy(id);setError('');
+  try{
+   await request('/verification/'+id+'/review',{method:'PATCH',body:JSON.stringify({decision,note})});
+   setVerificationRequests(old=>old.filter(item=>item.id!==id));
+  }catch(e){setError(e instanceof Error?e.message:'Could not review verification request');}
+  finally{setVerificationBusy('');}
+ }
+ async function viewVerificationPhoto(id:string,kind:'ordinary'|'live'){
+  try{
+   const r=await fetch(API+'/verification/'+id+'/photo/'+kind,{headers:{Authorization:'Bearer '+token}});
+   if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||'Could not open verification photo');}
+   const url=URL.createObjectURL(await r.blob());
+   const link=document.createElement('a');link.href=url;link.target='_blank';link.rel='noopener';link.click();
+   window.setTimeout(()=>URL.revokeObjectURL(url),60000);
+  }catch(e){setError(e instanceof Error?e.message:'Could not open verification photo');}
+ }
  async function adjustCoins(e:React.FormEvent){
   e.preventDefault();if(!coinId||!coinKey)return;
   setCoinBusy(true);setError('');
@@ -272,7 +301,8 @@ export default function Admin(){
  const visibleSections=[
   ...(can('overview:view')?[{id:'overview' as const,label:'▦ Overview'}]:[]),
   ...(can('users:view')?[{id:'users' as const,label:'♙ Users'}]:[]),
-  ...(role==='admin'?[{id:'staff' as const,label:'♧ Staff Management'},{id:'guest' as const,label:'♙ Guest Settings'}]:[])
+  ...(role==='admin'?[{id:'staff' as const,label:'♧ Staff Management'},{id:'guest' as const,label:'♙ Guest Settings'}]:[]),
+  ...(can('verification:view')?[{id:'verification' as const,label:'✓ Verification'}]:[])
  ];
 
  return <div className="admin-shell">
@@ -286,7 +316,7 @@ export default function Admin(){
    </div>
   </aside>
   <main className="admin-main">
-   <header><div><small>DISCOVER / ADMIN</small><h1>{section==='overview'?'Overview':section==='users'?'User management':section==='staff'?'Staff management':'Guest Settings'}</h1></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></header>
+   <header><div><small>DISCOVER / ADMIN</small><h1>{section==='overview'?'Overview':section==='users'?'User management':section==='staff'?'Staff management':section==='guest'?'Guest Settings':'Profile verification'}</h1></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></header>
    {error&&<p className="admin-error">{error}</p>}
 
    {role==='staff'&&visibleSections.length===0&&<section className="admin-panel">
@@ -324,6 +354,18 @@ export default function Admin(){
     </tbody></table>{!users.length&&<p className="admin-muted">No users found.</p>}</div>
    </section>}
 
+   {section==='verification'&&can('verification:view')&&<section className="admin-panel">
+    <div className="admin-staff-heading"><div><h2>Pending profile verification</h2><p>Review both submitted photos before approving the Verified badge. Verification photos are served only through this authenticated Admin endpoint.</p></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></div>
+    <div className="admin-table-wrap"><table><thead><tr><th>User</th><th>Submitted</th><th>Photos</th><th>Review note</th><th>Decision</th></tr></thead><tbody>
+     {verificationRequests.map(item=><tr key={item.id}>
+      <td><b>{item.displayName}</b><small>{item.email||item.phone||item.id}</small></td>
+      <td>{item.submittedAt?new Date(item.submittedAt).toLocaleString():'—'}</td>
+      <td><button className="admin-unban" onClick={()=>viewVerificationPhoto(item.id,'ordinary')}>Ordinary photo</button>{' '}<button className="admin-unban" onClick={()=>viewVerificationPhoto(item.id,'live')}>Live photo</button></td>
+      <td><input maxLength={500} value={verificationNotes[item.id]||''} onChange={e=>setVerificationNotes(old=>({...old,[item.id]:e.target.value}))} placeholder="Required if rejected"/></td>
+      <td>{can('verification:review')?<><button className="admin-primary" disabled={verificationBusy===item.id} onClick={()=>reviewVerification(item.id,'verified')}>Approve</button>{' '}<button className="admin-danger" disabled={verificationBusy===item.id||!(verificationNotes[item.id]||'').trim()} onClick={()=>reviewVerification(item.id,'rejected')}>Reject</button></>:<span className="admin-muted">View only</span>}</td>
+     </tr>)}
+    </tbody></table>{!verificationRequests.length&&<p className="admin-muted">No pending verification requests.</p>}</div>
+   </section>}
    {section==='staff'&&role==='admin'&&<section className="admin-panel">
     <div className="admin-staff-heading"><div><h2>Staff accounts</h2><p>Create staff accounts and control their access to Admin Panel.</p></div><button className="admin-primary" onClick={openCreateStaff}>+ Create Staff</button></div>
     <div className="admin-table-wrap"><table><thead><tr><th>Staff</th><th>Permissions</th><th>Status</th><th>Action</th></tr></thead><tbody>
