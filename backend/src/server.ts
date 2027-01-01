@@ -263,7 +263,7 @@ async function cleanupExpiredGuestAccounts(){
     await User.deleteOne({_id:guest._id,accountType:'guest',guestExpiresAt:{$lte:new Date()}});
     onUserDeleted?.(userId);
     const avatar=String(guest.profile?.avatarUrl||'');
-    const match=avatar.match(/^\\/api\\/uploads\\/([a-f0-9]{32}\\.(?:jpg|png|webp))$/i);
+    const match=avatar.match(/^\/api\/uploads\/([a-f0-9]{32}\.(?:jpg|png|webp))$/i);
     if(match)await unlink(uploadDir+'/'+match[1]).catch(()=>undefined);
   }
 }
