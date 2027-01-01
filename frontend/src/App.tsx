@@ -211,7 +211,7 @@ export default function App(){
   const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not save profile');
   setMe(d.user);setAvatarFile(null);setPage('Discover');await loadProfiles();
  }catch(e){setError(e instanceof Error?e.message:'Could not save profile');}finally{setBusy(false);}}
- function signOut(){localStorage.removeItem('discover_token');setToken('');setMe(null);setAccountType('user');setGuestPermissions({});setGuestExpiresAt(null);setGuestUpgradeEnabled(false);setPage('Discover');setMode('login');setAuthScreen('welcome');}
+ function signOut(){if(token)fetch(API+'/auth/logout',{method:'POST',headers:{Authorization:'Bearer '+token}}).catch(()=>{});localStorage.removeItem('discover_token');setToken('');setMe(null);setAccountType('user');setGuestPermissions({});setGuestExpiresAt(null);setGuestUpgradeEnabled(false);setPage('Discover');setMode('login');setAuthScreen('welcome');}
  const filtered=guestCan('search')?profiles.filter(p=>(p.displayName+' '+p.country+' '+p.language).toLowerCase().includes(query.toLowerCase())):profiles;
  const navAll=[['Discover',Compass],['Randoms',Shuffle],['Chat',MessageCircle],['Live',Radio],['Wallet',Wallet],['Me',User]] as const;
  const nav=navAll.filter(([n])=>accountType!=='guest'||(n==='Me'||(n==='Discover'&&guestCan('discover'))||(n==='Randoms'&&guestCan('randoms'))||(n==='Chat'&&guestCan('chat'))||(n==='Live'&&guestCan('liveViewing'))||(n==='Wallet'&&guestCan('coins'))));
