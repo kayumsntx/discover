@@ -155,6 +155,7 @@ app.post('/api/auth/guest/upgrade',auth,async(req:AuthedRequest,res)=>{
     const user=await User.findOneAndUpdate({_id:req.userId,accountType:'guest'},{$set:{accountType:'user',email:email||undefined,phone:phone||undefined,passwordHash:await hashPassword(password),guestExpiresAt:null}},{new:true});
     if(!user)return res.status(409).json({error:'Guest account could not be upgraded'});
     await Session.deleteMany({userId:req.userId});
+    await GuestUsage.deleteMany({userId:req.userId});
     const token=await issueSession(user._id);
     return res.json({ok:true,token,user:publicProfile(user),accountType:'user'});
   }catch(error:any){
