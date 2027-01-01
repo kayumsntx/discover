@@ -464,20 +464,36 @@ router.post('/guest-wallets/:id/coins',requireAdmin,async(req,res)=>{
   const Ledger=mongoose.model('DiscoverGuestCoinTransaction');
   const prior:any=await Ledger.findOne({userId,idempotencyKey}).lean();
   if(prior)return res.json({ok:true,duplicate:true,balance:Number(prior.balanceAfter),transactionId:String(prior._id)});
+  const markerPath='appliedOps.'+idempotencyKey;
   let wallet:any;
   try{
-    if(amount>0){
-      wallet=await Wallet.findOneAndUpdate({userId},{$inc:{balance:amount},$setOnInsert:{userId}},{new:true,upsert:true,setDefaultsOnInsert:true}).lean();
-    }else{
-      wallet=await Wallet.findOneAndUpdate({userId,balance:{$gte:Math.abs(amount)}},{$inc:{balance:amount}},{new:true}).lean();
-      if(!wallet)return res.status(400).json({error:'Insufficient Guest coin balance'});
+    const filter:any={userId,[markerPath]:{$exists:false}};
+    if(amount<0)filter.balance={$gte:Math.abs(amount)};
+    wallet=await Wallet.findOneAndUpdate(
+      filter,
+      {$inc:{balance:amount},$set:{[markerPath]:{amount,reason,at:new Date()}},$setOnInsert:{userId}},
+      {new:true,upsert:amount>0,setDefaultsOnInsert:true,runValidators:true}
+    ).lean();
+    if(!wallet){
+      const current:any=await Wallet.findOne({userId}).lean();
+      if(current?.appliedOps&&Object.prototype.hasOwnProperty.call(current.appliedOps,idempotencyKey)){
+        const duplicate:any=await Ledger.findOne({userId,idempotencyKey}).lean();
+        if(duplicate)return res.json({ok:true,duplicate:true,balance:Number(duplicate.balanceAfter),transactionId:String(duplicate._id)});
+        return res.status(409).json({error:'This adjustment is already being processed. Refresh the Guest wallet before retrying.'});
+      }
+      return res.status(400).json({error:'Insufficient Guest coin balance'});
     }
     const transaction:any=await Ledger.create({userId,amount,balanceAfter:Number(wallet.balance),type:amount>0?'admin_credit':'admin_debit',description:reason,idempotencyKey});
     return res.json({ok:true,balance:Number(wallet.balance),transactionId:String(transaction._id)});
   }catch(error:any){
     if(error?.code===11000){
-      const duplicate:any=await Ledger.findOne({userId,idempotencyKey}).lean();
+      const [duplicate,current]=await Promise.all([
+        Ledger.findOne({userId,idempotencyKey}).lean(),
+        Wallet.findOne({userId}).lean()
+      ]);
       if(duplicate)return res.json({ok:true,duplicate:true,balance:Number(duplicate.balanceAfter),transactionId:String(duplicate._id)});
+      if(current?.appliedOps&&Object.prototype.hasOwnProperty.call(current.appliedOps,idempotencyKey))
+        return res.status(409).json({error:'This adjustment is already being processed. Refresh the Guest wallet before retrying.'});
     }
     console.error('[GUEST COIN ADJUSTMENT ERROR]',error);
     return res.status(500).json({error:'Guest coin adjustment failed; verify wallet before retrying'});
