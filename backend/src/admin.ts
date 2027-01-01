@@ -54,6 +54,52 @@ router.get('/users',requireAdmin,async(req,res)=>{
   ]);
   res.json({users:users.map((u:any)=>({id:String(u._id),email:u.email||'',phone:u.phone||'',displayName:u.profile?.displayName||'',avatarUrl:u.profile?.avatarUrl||'',isActive:u.isActive!==false,coinBalance:Number(u.coinBalance||0),createdAt:u.createdAt||null})),total,page,pages:Math.max(1,Math.ceil(total/25))});
 });
+async function applyCoinAdjustment(ledger:any){
+  const User=userModel();
+  const Ledger=mongoose.model('DiscoverCoinTransaction');
+  const userId=String(ledger.userId);
+  const operationKey=String(ledger._id);
+  const markerPath=`coinAppliedOps.${operationKey}`;
+  const current:any=await User.findById(userId).select('coinBalance '+markerPath).lean();
+  if(!current){
+    await Ledger.updateOne({_id:ledger._id,status:'pending'},{$set:{status:'rejected'}});
+    return {status:'missing' as const};
+  }
+  const recorded=current.coinAppliedOps?.[operationKey];
+  if(recorded!==undefined&&recorded!==null){
+    await Ledger.updateOne({_id:ledger._id,status:'pending'},{$set:{balanceAfter:Number(recorded),status:'completed'}});
+    return {status:'completed' as const,balance:Number(recorded)};
+  }
+  const condition:any={_id:userId,[markerPath]:{$exists:false}};
+  if(Number(ledger.amount)<0)condition.coinBalance={$gte:Math.abs(Number(ledger.amount))};
+  const amount=Number(ledger.amount);
+  const updated:any=await User.findOneAndUpdate(condition,[
+    {$set:{
+      coinBalance:{$add:[{$ifNull:['$coinBalance',0]},amount]},
+      coinAppliedOps:{$mergeObjects:[
+        {$ifNull:['$coinAppliedOps',{}]},
+        {[operationKey]:{$add:[{$ifNull:['$coinBalance',0]},amount]}}
+      ]}
+    }}
+  ],{new:true}).select('coinBalance coinAppliedOps').lean();
+  if(updated){
+    const balance=Number(updated.coinAppliedOps?.[operationKey]??updated.coinBalance??0);
+    await Ledger.updateOne({_id:ledger._id,status:'pending'},{$set:{balanceAfter:balance,status:'completed'}});
+    return {status:'completed' as const,balance};
+  }
+  const after:any=await User.findById(userId).select('coinBalance '+markerPath).lean();
+  const applied=after?.coinAppliedOps?.[operationKey];
+  if(applied!==undefined&&applied!==null){
+    await Ledger.updateOne({_id:ledger._id,status:'pending'},{$set:{balanceAfter:Number(applied),status:'completed'}});
+    return {status:'completed' as const,balance:Number(applied)};
+  }
+  if(!after){
+    await Ledger.updateOne({_id:ledger._id,status:'pending'},{$set:{status:'rejected'}});
+    return {status:'missing' as const};
+  }
+  await Ledger.updateOne({_id:ledger._id,status:'pending'},{$set:{status:'rejected'}});
+  return {status:'insufficient' as const};
+}
 router.post('/users/:id/coins',requireAdmin,async(req,res)=>{
   const userId=String(req.params.id);
   if(!mongoose.Types.ObjectId.isValid(userId))return res.status(400).json({error:'Invalid user id'});
@@ -64,27 +110,22 @@ router.post('/users/:id/coins',requireAdmin,async(req,res)=>{
   const token=(req.headers.authorization||'').slice(7);
   const session=await AdminSession.findOne({tokenHash:hash(token)}).select('_id');
   if(!session)return res.status(401).json({error:'Admin session expired'});
+  const Ledger=mongoose.model('DiscoverCoinTransaction');
   let ledger:any;
   try{
-    ledger=await mongoose.model('DiscoverCoinTransaction').create({userId,amount,type:'admin_adjustment',reason,source:'admin_panel',actorType:'admin',actorId:String(session._id),idempotencyKey,status:'pending'});
+    ledger=await Ledger.create({userId,amount,type:'admin_adjustment',reason,source:'admin_panel',actorType:'admin',actorId:String(session._id),idempotencyKey,status:'pending'});
   }catch(error:any){
-    if(error?.code===11000){
-      const existing:any=await mongoose.model('DiscoverCoinTransaction').findOne({userId,idempotencyKey}).lean();
-      if(existing?.status==='completed')return res.json({ok:true,duplicate:true,balance:existing.balanceAfter,transactionId:String(existing._id)});
-      return res.status(409).json({error:'This adjustment is already processing or was rejected. Refresh before retrying.'});
-    }
-    return res.status(500).json({error:'Could not create coin ledger entry'});
+    if(error?.code!==11000)return res.status(500).json({error:'Could not create coin ledger entry'});
+    ledger=await Ledger.findOne({userId,idempotencyKey}).lean();
+    if(!ledger)return res.status(409).json({error:'This adjustment is already being processed. Refresh and retry with the same request.'});
+    if(Number(ledger.amount)!==amount||String(ledger.reason)!==reason)return res.status(409).json({error:'This idempotency key was already used for a different adjustment.'});
+    if(ledger.status==='completed')return res.json({ok:true,duplicate:true,balance:Number(ledger.balanceAfter),transactionId:String(ledger._id)});
+    if(ledger.status==='rejected')return res.status(409).json({error:'This adjustment was rejected. Submit a new adjustment only after reviewing the balance.'});
   }
-  const condition:any={_id:userId};
-  if(amount<0)condition.coinBalance={$gte:Math.abs(amount)};
-  const updated:any=await userModel().findOneAndUpdate(condition,{$inc:{coinBalance:amount}},{new:true}).select('coinBalance').lean();
-  if(!updated){
-    await mongoose.model('DiscoverCoinTransaction').updateOne({_id:ledger._id},{$set:{status:'rejected'}});
-    const exists=await userModel().exists({_id:userId});
-    return res.status(exists?400:404).json({error:exists?'Insufficient coin balance':'User not found'});
-  }
-  await mongoose.model('DiscoverCoinTransaction').updateOne({_id:ledger._id},{$set:{balanceAfter:Number(updated.coinBalance||0),status:'completed'}});
-  res.json({ok:true,balance:Number(updated.coinBalance||0),transactionId:String(ledger._id)});
+  const result=await applyCoinAdjustment(ledger);
+  if(result.status==='missing')return res.status(404).json({error:'User not found'});
+  if(result.status==='insufficient')return res.status(400).json({error:'Insufficient coin balance'});
+  return res.json({ok:true,duplicate:ledger.status==='completed',balance:result.balance,transactionId:String(ledger._id)});
 });
 router.post('/users/:id/ban',requireAdmin,async(req,res)=>{
   if(!mongoose.Types.ObjectId.isValid(String(req.params.id)))return res.status(400).json({error:'Invalid user id'});
