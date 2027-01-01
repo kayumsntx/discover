@@ -138,7 +138,8 @@ async function hashPassword(password:string){const salt=randomBytes(16).toString
 async function verifyPassword(password:string,stored:string){const [salt,keyHex]=stored.split(':');if(!salt||!keyHex)return false;const actual=await scrypt(password,salt,64) as Buffer;const expected=Buffer.from(keyHex,'hex');return actual.length===expected.length&&timingSafeEqual(actual,expected);}
 async function issueSession(userId:Types.ObjectId,durationMs=30*24*60*60*1000){const token=randomBytes(32).toString('hex');await Session.create({userId,tokenHash:tokenHash(token),expiresAt:new Date(Date.now()+durationMs)});return token;}
 async function auth(req:AuthedRequest,res:Response,next:NextFunction){try{const value=req.headers.authorization||'';const token=value.startsWith('Bearer ')?value.slice(7):'';if(!token)return res.status(401).json({error:'Sign in required'});const session=await Session.findOne({tokenHash:tokenHash(token),expiresAt:{$gt:new Date()}});if(!session)return res.status(401).json({error:'Session expired'});const account=await User.findById(session.userId).select('isActive banUntil accountType');if(!account)return res.status(401).json({error:'Account not found'});const accountType=String(account.accountType||'user');if(accountType==='guest'){const settings:any=await getGuestSettings();if(!settings?.guestEnabled)return res.status(403).json({error:'Guest access is currently disabled'});if(!await consumeGuestRequest(session.userId,Number(settings.maxRequestsPerMinute)||0))return res.status(429).json({error:'Guest request limit reached. Try again shortly.'});}else if(accountType!=='user'){return res.status(403).json({error:'This account cannot use the user app'});}if(!account.isActive){if(account.banUntil&&account.banUntil<=new Date()){await User.updateOne({_id:account._id},{$set:{isActive:true,banUntil:null,banReason:''}});}else{return res.status(403).json({error:'This account is suspended'});}}req.userId=session.userId;req.accountType=accountType;req.sessionExpiresAt=session.expiresAt;next();}catch{return res.status(500).json({error:'Authentication failed'});}}
-function publicProfile(user:any){return {id:String(user._id),displayName:user.profile.displayName,avatarUrl:user.profile.avatarUrl,gender:user.profile.gender||'other',country:user.profile.country,language:user.profile.language,bio:user.profile.bio,level:user.profile.level,isOnline:false,isLive:false};}
+function publicUserId(user:any){return 'DC'+String(user._id).replace(/[^a-f0-9]/gi,'').toUpperCase();}
+function publicProfile(user:any){return {id:String(user._id),userId:publicUserId(user),displayName:user.profile.displayName,avatarUrl:user.profile.avatarUrl,gender:user.profile.gender||'other',country:user.profile.country,language:user.profile.language,bio:user.profile.bio,level:user.profile.level,isOnline:false,isLive:false};}
 app.get('/api/health',(_req,res)=>res.json({status:'ok',service:'discover-api',database:mongoose.connection.readyState===1?'connected':'not-connected'}));
 app.post('/api/auth/guest',async(req,res)=>{try{const settings:any=await getGuestSettings();if(!settings?.guestEnabled)return res.status(403).json({error:'Guest access is currently disabled'});if(!consumeGuestCreation(req,Number(settings.maxRequestsPerMinute)||0))return res.status(429).json({error:'Guest creation rate limit reached. Try again shortly.'});const durationMinutes=Math.max(5,Math.min(10080,Number(settings.sessionDurationMinutes)||60));const guestName='Guest-'+randomBytes(3).toString('hex').toUpperCase();const user=await User.create({accountType:'guest',isActive:true,guestExpiresAt:new Date(Date.now()+durationMinutes*60*1000),coinBalance:0,profile:{displayName:guestName,isComplete:false}});const durationMs=durationMinutes*60*1000;const token=await issueSession(user._id,durationMs);const expiresAt=new Date(Date.now()+durationMs);return res.status(201).json({token,user:publicProfile(user),accountType:'guest',guest:{permissions:settings.permissions||{},upgradeEnabled:settings.upgradeEnabled===true,expiresAt}});}catch(error){console.error('[GUEST CREATE ERROR]',error);return res.status(500).json({error:'Could not create guest session'});}});
 app.post('/api/auth/guest/upgrade',auth,async(req:AuthedRequest,res)=>{
@@ -204,7 +205,7 @@ app.get('/api/discover/profiles',auth,guestPermission('discover'),async(req:Auth
     if(settings?.permissions?.search!==true)return res.status(403).json({error:'Guest search is disabled'});
   }
   const filter:any={$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true}]};
-  if(q){const safe=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');filter.$and.push({$or:[{'profile.displayName':{$regex:safe,$options:'i'}},{'profile.country':{$regex:safe,$options:'i'}},{'profile.language':{$regex:safe,$options:'i'}}]});}
+  if(q){const safe=q.replace(/[.*+?^${}()|[\]\\]/g,'\\if(q){const safe=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');filter.$and.push({$or:[{'profile.displayName':{$regex:safe,$options:'i'}},{'profile.country':{$regex:safe,$options:'i'}},{'profile.language':{$regex:safe,$options:'i'}}]});}');const publicId=q.toUpperCase().startsWith('DC')?q.slice(2):'';const idMatch=/^[a-f0-9]{24}$/i.test(publicId)?[{_id:publicId}]:[];filter.$and.push({$or:[...idMatch,{'profile.displayName':{$regex:safe,$options:'i'}},{'profile.country':{$regex:safe,$options:'i'}},{'profile.language':{$regex:safe,$options:'i'}}]});}
   const users=await User.find(filter).sort({createdAt:-1}).limit(limit).select('profile createdAt');
   if(req.accountType==='guest'){
     const settings:any=await getGuestSettings();
@@ -227,6 +228,19 @@ app.get('/api/randoms/profile',auth,guestPermission('randoms'),async(req:AuthedR
   }
   res.json({profile:publicProfile(selected)});
 });
+app.get('/api/users/by-public-id/:publicId',auth,guestPermission('profileViewing'),async(req:AuthedRequest,res)=>{
+  const publicId=String(req.params.publicId||'').trim().toUpperCase();
+  const rawId=publicId.startsWith('DC')?publicId.slice(2):'';
+  if(!/^[A-F0-9]{24}$/.test(rawId))return res.status(400).json({error:'Enter a valid Discover User ID'});
+  const user=await User.findOne({$and:[publicUserFilter(),{_id:rawId,'profile.isComplete':true,isActive:true}]}).select('profile');
+  if(!user)return res.status(404).json({error:'User not found'});
+  if(req.accountType==='guest'){
+    const settings:any=await getGuestSettings();
+    if(!await consumeGuestProfiles(req.userId!,1,Number(settings.maxProfilesPerDay)||0))return res.status(429).json({error:'Daily Guest profile viewing limit reached'});
+  }
+  return res.json({profile:publicProfile(user)});
+});
+
 app.get('/api/profiles/:id',auth,guestPermission('profileViewing'),async(req:AuthedRequest,res)=>{
   const profileId=String(req.params.id||'');
   if(!Types.ObjectId.isValid(profileId))return res.status(400).json({error:'Invalid profile id'});
