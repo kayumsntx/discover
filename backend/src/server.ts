@@ -10,7 +10,7 @@ import cors from 'cors';
 import adminRouter,{setAdminUserDeletionHook,getGuestSettings} from './admin.js';
 import createFeatureRouter from './features.js';
 import mongoose,{Schema,Types} from 'mongoose';
-import {randomBytes,scrypt as scryptCallback,timingSafeEqual,createHash} from 'node:crypto';
+import {randomBytes,randomInt,scrypt as scryptCallback,timingSafeEqual,createHash} from 'node:crypto';
 import {promisify} from 'node:util';
 const scrypt=promisify(scryptCallback);
 const app=express();
@@ -50,7 +50,7 @@ app.use('/api/uploads',express.static(uploadDir,{maxAge:'7d',immutable:true}));
 app.use(cors());
 app.use(express.json({limit:'1mb'}));
 app.use('/api/admin',adminRouter);
-const UserSchema=new Schema({email:{type:String,unique:true,sparse:true,lowercase:true,trim:true},phone:{type:String,unique:true,sparse:true,trim:true},passwordHash:{type:String,required:false},accountType:{type:String,enum:['user','guest','staff','admin'],default:'user',index:true},profile:{displayName:{type:String,default:''},avatarUrl:{type:String,default:''},gender:{type:String,enum:['male','female','other'],default:'other'},country:{type:String,default:''},language:{type:String,default:''},bio:{type:String,default:''},birthday:{type:Date,default:null},level:{type:String,default:'Lv1'},isComplete:{type:Boolean,default:false}},verification:{status:{type:String,enum:['unverified','pending','verified','rejected'],default:'unverified',index:true},ordinaryPhotoPath:{type:String,default:''},livePhotoPath:{type:String,default:''},submittedAt:{type:Date,default:null},reviewedAt:{type:Date,default:null},reviewedBy:{type:String,default:''},reviewNote:{type:String,default:''}},referralCode:{type:String,unique:true,sparse:true,uppercase:true,trim:true,index:true},referredBy:{type:Schema.Types.ObjectId,default:null,index:true},referralCount:{type:Number,default:0,min:0},isActive:{type:Boolean,default:true},banUntil:{type:Date,default:null},banReason:{type:String,default:''},guestExpiresAt:{type:Date,default:null,index:true},coinBalance:{type:Number,default:0},coinAppliedOps:{type:Schema.Types.Mixed,default:{}}},{timestamps:true});
+const UserSchema=new Schema({email:{type:String,unique:true,sparse:true,lowercase:true,trim:true},phone:{type:String,unique:true,sparse:true,trim:true},passwordHash:{type:String,required:false},accountType:{type:String,enum:['user','guest','staff','admin'],default:'user',index:true},profile:{displayName:{type:String,default:''},avatarUrl:{type:String,default:''},gender:{type:String,enum:['male','female','other'],default:'other'},country:{type:String,default:''},language:{type:String,default:''},bio:{type:String,default:''},birthday:{type:Date,default:null},level:{type:String,default:'Lv1'},isComplete:{type:Boolean,default:false}},verification:{status:{type:String,enum:['unverified','pending','verified','rejected'],default:'unverified',index:true},ordinaryPhotoPath:{type:String,default:''},livePhotoPath:{type:String,default:''},submittedAt:{type:Date,default:null},reviewedAt:{type:Date,default:null},reviewedBy:{type:String,default:''},reviewNote:{type:String,default:''}},contactVerification:{emailVerified:{type:Boolean,default:false},phoneVerified:{type:Boolean,default:false},firstRewardClaimed:{type:Boolean,default:false}},referralCode:{type:String,unique:true,sparse:true,uppercase:true,trim:true,index:true},referredBy:{type:Schema.Types.ObjectId,default:null,index:true},referralCount:{type:Number,default:0,min:0},isActive:{type:Boolean,default:true},banUntil:{type:Date,default:null},banReason:{type:String,default:''},guestExpiresAt:{type:Date,default:null,index:true},coinBalance:{type:Number,default:0},coinAppliedOps:{type:Schema.Types.Mixed,default:{}}},{timestamps:true});
 const SessionSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},tokenHash:{type:String,required:true,unique:true},expiresAt:{type:Date,required:true,expires:0}},{timestamps:true});
 const User=mongoose.model('User',UserSchema);
 const publicUserFilter=():any=>({$or:[{accountType:'user'},{accountType:{$exists:false}}]});
@@ -301,7 +301,7 @@ app.post('/api/otp/send',auth,async(req:AuthedRequest,res)=>{
   if(recent)return res.status(429).json({error:'Wait 60 seconds before requesting another code'});
   const recentCount=await OtpChallenge.countDocuments({userId:req.userId,channel,createdAt:{$gt:new Date(Date.now()-30*60*1000)}});
   if(recentCount>=5)return res.status(429).json({error:'Too many OTP requests. Try again later'});
-  const code=String(Math.floor(100000+Math.random()*900000));
+  const code=String(randomInt(100000,1000000));
   const challenge=await OtpChallenge.create({userId:req.userId,channel,destination,codeHash:otpDigest(code),attempts:0,expiresAt:new Date(Date.now()+10*60*1000)});
   try{await deliverOtp(channel,destination,code);}
   catch(error:any){await OtpChallenge.deleteOne({_id:challenge._id});return res.status(503).json({error:error?.message||'OTP provider is unavailable'});}
