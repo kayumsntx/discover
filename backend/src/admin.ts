@@ -4,6 +4,8 @@ import {unlink} from 'node:fs/promises';
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 
 const router=Router();
+let onUserDeleted:((userId:string)=>void)|null=null;
+export function setAdminUserDeletionHook(hook:(userId:string)=>void){onUserDeleted=hook;}
 const AdminSession=mongoose.models.DiscoverAdminSession||mongoose.model('DiscoverAdminSession',new Schema({
   tokenHash:{type:String,required:true,unique:true},
   expiresAt:{type:Date,required:true,expires:0}
@@ -150,6 +152,7 @@ router.delete('/users/:id',requireAdmin,async(req,res)=>{
     await mongoose.model('Session').deleteMany({userId});
     await mongoose.model('DiscoverCoinTransaction').deleteMany({userId});
     await User.deleteOne({_id:userId});
+    onUserDeleted?.(userId);
     const avatar=String(user.profile?.avatarUrl||'');
     const match=avatar.match(/^\/api\/uploads\/([a-f0-9]{32}\.(?:jpg|png|webp))$/i);
     if(match){
