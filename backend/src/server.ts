@@ -306,6 +306,7 @@ httpServer.on('upgrade', (request, socket, head) => {
 chatWss.on('connection', ws => {
   let userId = '';
   let authenticated = false;
+  let isGuest = false;
   let messageCount = 0;
   let windowStart = Date.now();
 
@@ -325,7 +326,7 @@ chatWss.on('connection', ws => {
         const session = await Session.findOne({
           tokenHash: tokenHash(data.token),
           expiresAt: {$gt: new Date()}
-        }).select('userId');
+        }).select('userId expiresAt');
 
         if (!session) {
           ws.close(4401, 'Session expired');
@@ -333,9 +334,16 @@ chatWss.on('connection', ws => {
         }
 
         const account = await User.findById(session.userId).select('_id isActive accountType');
-        if (!account || !account.isActive || (account.accountType && account.accountType !== 'user')) {
+        const accountType=String(account?.accountType||'user');
+        if (!account || !account.isActive || !['user','guest'].includes(accountType)) {
           ws.close(4403, 'Account unavailable');
           return;
+        }
+        if(accountType==='guest'){
+          const settings:any=await getGuestSettings();
+          if(!settings?.guestEnabled||settings?.permissions?.chat!==true){ws.close(4403,'Guest chat is disabled');return;}
+          if(!await consumeGuestRequest(session.userId,Number(settings.maxRequestsPerMinute)||0)){ws.close(4429,'Guest request limit reached');return;}
+          isGuest=true;
         }
 
         authenticated = true;
@@ -348,6 +356,14 @@ chatWss.on('connection', ws => {
         sendSocket(ws, {type: 'ready', userId});
         sendSocket(ws, {type: 'history', messages: allMessagesFor(userId)});
         return;
+      }
+
+      if(isGuest){
+        const settings:any=await getGuestSettings();
+        if(!settings?.guestEnabled||settings?.permissions?.chat!==true){ws.close(4403,'Guest chat is disabled');return;}
+        if(!await consumeGuestRequest(new Types.ObjectId(userId),Number(settings.maxRequestsPerMinute)||0)){
+          sendSocket(ws,{type:'error',error:'Guest request limit reached. Try again shortly.'});return;
+        }
       }
 
       if (data.type === 'open') {
@@ -407,6 +423,12 @@ chatWss.on('connection', ws => {
         if (messageCount > 60) {
           sendSocket(ws, {type: 'error', error: 'Message rate limit reached. Try again shortly.'});
           return;
+        }
+        if(isGuest){
+          const settings:any=await getGuestSettings();
+          if(!await consumeGuestMessage(new Types.ObjectId(userId),Number(settings.maxMessagesPerMinute)||0,Number(settings.maxMessagesPerDay)||0)){
+            sendSocket(ws,{type:'error',error:'Guest message limit reached. Try again later.'});return;
+          }
         }
 
         const to = String(data.to || '');
