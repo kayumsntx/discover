@@ -77,7 +77,7 @@ const GUEST_LIMITS={
 
 const STAFF_PERMISSIONS=[
   'overview:view','users:view','users:ban','users:unban',
-  'users:delete','coins:adjust'
+  'users:delete','coins:adjust','verification:view','verification:review'
 ];
 async function makeStaffPassword(password:string){
   const salt=randomBytes(16).toString('hex');
@@ -248,6 +248,43 @@ router.get('/users',access('users:view'),async(req,res)=>{
   ]);
   res.json({users:users.map((u:any)=>({id:String(u._id),email:u.email||'',phone:u.phone||'',displayName:u.profile?.displayName||'',avatarUrl:u.profile?.avatarUrl||'',isActive:u.isActive!==false,coinBalance:Number(u.coinBalance||0),createdAt:u.createdAt||null})),total,page,pages:Math.max(1,Math.ceil(total/25))});
 });
+router.get('/verification/requests',access('verification:view'),async(req,res)=>{
+  const status=String(req.query.status||'pending');
+  if(!['pending','verified','rejected','unverified','all'].includes(status))return res.status(400).json({error:'Invalid verification status'});
+  const filter:any={$and:[{$or:[{accountType:'user'},{accountType:{$exists:false}}]}]};
+  if(status!=='all')filter.$and.push({'verification.status':status});
+  const users:any[]=await userModel().find(filter).select('profile verification createdAt email phone').sort({'verification.submittedAt':-1,createdAt:-1}).limit(100).lean();
+  return res.json({requests:users.map(user=>({id:String(user._id),displayName:user.profile?.displayName||'Unnamed user',email:user.email||'',phone:user.phone||'',status:user.verification?.status||'unverified',submittedAt:user.verification?.submittedAt||null,reviewedAt:user.verification?.reviewedAt||null,reviewNote:user.verification?.reviewNote||''}))});
+});
+router.get('/verification/:id/photo/:kind',access('verification:view'),async(req,res)=>{
+  const id=String(req.params.id),kind=String(req.params.kind);
+  if(!mongoose.Types.ObjectId.isValid(id)||!['ordinary','live'].includes(kind))return res.status(400).json({error:'Invalid verification photo request'});
+  const user:any=await userModel().findOne({_id:id,$or:[{accountType:'user'},{accountType:{$exists:false}}]}).select('verification').lean();
+  if(!user)return res.status(404).json({error:'User not found'});
+  const filePath=String(kind==='ordinary'?user.verification?.ordinaryPhotoPath:user.verification?.livePhotoPath||'');
+  const base=process.env.DISCOVER_VERIFICATION_DIR||'/srv/acis-data/discover/verification-private';
+  const resolved=requireVerificationPath(filePath,base);
+  if(!resolved)return res.status(404).json({error:'Verification photo not found'});
+  return res.sendFile(resolved,(error)=>{if(error&&!res.headersSent)res.status(404).json({error:'Verification photo not found'});});
+});
+router.patch('/verification/:id/review',access('verification:review'),async(req:AdminRequest,res)=>{
+  try{
+    const id=String(req.params.id),decision=String(req.body.decision||'');
+    const note=String(req.body.note||'').trim();
+    if(!mongoose.Types.ObjectId.isValid(id))return res.status(400).json({error:'Invalid user id'});
+    if(!['verified','rejected'].includes(decision))return res.status(400).json({error:'Decision must be verified or rejected'});
+    if(note.length>500)return res.status(400).json({error:'Review note must be 500 characters or less'});
+    const update:any={status:decision,reviewedAt:new Date(),reviewedBy:req.actorId||'admin',reviewNote:note};
+    const user:any=await userModel().findOneAndUpdate({_id:id,$or:[{accountType:'user'},{accountType:{$exists:false}}],'verification.status':'pending'},{$set:Object.fromEntries(Object.entries(update).map(([key,value])=>['verification.'+key,value]))},{new:true}).select('profile verification').lean();
+    if(!user)return res.status(409).json({error:'Verification request was not found or is no longer pending'});
+    return res.json({ok:true,request:{id:String(user._id),displayName:user.profile?.displayName||'Unnamed user',status:user.verification.status,reviewedAt:user.verification.reviewedAt,reviewNote:user.verification.reviewNote}});
+  }catch(error){console.error('[VERIFICATION REVIEW ERROR]',error);return res.status(500).json({error:'Could not review verification request'});}
+});
+function requireVerificationPath(filePath:string,base:string){
+  const path=require('node:path') as typeof import('node:path');
+  const resolved=path.resolve(filePath),root=path.resolve(base)+path.sep;
+  return resolved.startsWith(root)?resolved:null;
+}
 async function applyCoinAdjustment(ledger:any){
   const User=userModel();
   const Ledger=mongoose.model('DiscoverCoinTransaction');
