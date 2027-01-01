@@ -254,7 +254,7 @@ async function applyCoinAdjustment(ledger:any){
   const userId=String(ledger.userId);
   const operationKey=String(ledger._id);
   const markerPath=`coinAppliedOps.${operationKey}`;
-  const current:any=await User.findById(userId).select('coinBalance '+markerPath).lean();
+  const current:any=await User.findOne({_id:userId,$or:[{accountType:'user'},{accountType:{$exists:false}}]}).select('coinBalance '+markerPath).lean();
   if(!current){
     await Ledger.updateOne({_id:ledger._id,status:'pending'},{$set:{status:'rejected'}});
     return {status:'missing' as const};
@@ -264,7 +264,7 @@ async function applyCoinAdjustment(ledger:any){
     await Ledger.updateOne({_id:ledger._id,status:'pending'},{$set:{balanceAfter:Number(recorded),status:'completed'}});
     return {status:'completed' as const,balance:Number(recorded)};
   }
-  const condition:any={_id:userId,[markerPath]:{$exists:false}};
+  const condition:any={_id:userId,$or:[{accountType:'user'},{accountType:{$exists:false}}],[markerPath]:{$exists:false}};
   if(Number(ledger.amount)<0)condition.coinBalance={$gte:Math.abs(Number(ledger.amount))};
   const amount=Number(ledger.amount);
   const updated:any=await User.findOneAndUpdate(condition,[
@@ -281,7 +281,7 @@ async function applyCoinAdjustment(ledger:any){
     await Ledger.updateOne({_id:ledger._id,status:'pending'},{$set:{balanceAfter:balance,status:'completed'}});
     return {status:'completed' as const,balance};
   }
-  const after:any=await User.findById(userId).select('coinBalance '+markerPath).lean();
+  const after:any=await User.findOne({_id:userId,$or:[{accountType:'user'},{accountType:{$exists:false}}]}).select('coinBalance '+markerPath).lean();
   const applied=after?.coinAppliedOps?.[operationKey];
   if(applied!==undefined&&applied!==null){
     await Ledger.updateOne({_id:ledger._id,status:'pending'},{$set:{balanceAfter:Number(applied),status:'completed'}});
@@ -297,6 +297,8 @@ async function applyCoinAdjustment(ledger:any){
 router.post('/users/:id/coins',access('coins:adjust'),async(req:AdminRequest,res:Response)=>{
   const userId=String(req.params.id);
   if(!mongoose.Types.ObjectId.isValid(userId))return res.status(400).json({error:'Invalid user id'});
+  const target=await userModel().findOne({_id:userId,$or:[{accountType:'user'},{accountType:{$exists:false}}]}).select('_id');
+  if(!target)return res.status(404).json({error:'Normal user not found'});
   const amount=Number(req.body.amount),reason=String(req.body.reason||'').trim(),idempotencyKey=String(req.body.idempotencyKey||'');
   if(!Number.isSafeInteger(amount)||amount===0||Math.abs(amount)>1000000)return res.status(400).json({error:'Amount must be a non-zero whole number between -1,000,000 and 1,000,000'});
   if(!reason||reason.length>500)return res.status(400).json({error:'A reason of 1–500 characters is required'});
@@ -327,7 +329,7 @@ router.post('/users/:id/ban',access('users:ban'),async(req,res)=>{
   if(minutes!==null&&(!Number.isFinite(minutes)||minutes<1||minutes>525600))return res.status(400).json({error:'Ban duration must be between 1 minute and 365 days, or null for permanent'});
   const reason=String(req.body.reason||'Admin moderation').trim().slice(0,500);
   const banUntil=minutes===null?null:new Date(Date.now()+minutes*60000);
-  const result=await userModel().updateOne({_id:String(req.params.id)},{$set:{isActive:false,banUntil,banReason:reason}});
+  const result=await userModel().updateOne({_id:String(req.params.id),$or:[{accountType:'user'},{accountType:{$exists:false}}]},{$set:{isActive:false,banUntil,banReason:reason}});
   if(!result.matchedCount)return res.status(404).json({error:'User not found'});
   res.json({ok:true,banUntil,permanent:minutes===null});
 });
@@ -336,13 +338,14 @@ router.delete('/users/:id',access('users:delete'),async(req,res)=>{
   if(!mongoose.Types.ObjectId.isValid(userId))return res.status(400).json({error:'Invalid user id'});
   try{
     const User=userModel();
-    const user:any=await User.findById(userId).select('profile.avatarUrl').lean();
+    const user:any=await User.findOne({_id:userId,$or:[{accountType:'user'},{accountType:{$exists:false}}]}).select('profile.avatarUrl').lean();
     if(!user)return res.status(404).json({error:'User not found'});
     // Disable the account first so it cannot be used while cleanup runs.
     await User.updateOne({_id:userId},{$set:{isActive:false}});
     await mongoose.model('Session').deleteMany({userId});
     await mongoose.model('DiscoverCoinTransaction').deleteMany({userId});
-    await User.deleteOne({_id:userId});
+    if(mongoose.models.DiscoverGuestUsage)await mongoose.model('DiscoverGuestUsage').deleteMany({userId});
+    await User.deleteOne({_id:userId,$or:[{accountType:'user'},{accountType:{$exists:false}}]});
     onUserDeleted?.(userId);
     const avatar=String(user.profile?.avatarUrl||'');
     const match=avatar.match(/^\/api\/uploads\/([a-f0-9]{32}\.(?:jpg|png|webp))$/i);
@@ -357,7 +360,7 @@ router.delete('/users/:id',access('users:delete'),async(req,res)=>{
 });
 router.post('/users/:id/unban',access('users:unban'),async(req,res)=>{
   if(!mongoose.Types.ObjectId.isValid(String(req.params.id)))return res.status(400).json({error:'Invalid user id'});
-  const result=await userModel().updateOne({_id:String(req.params.id)},{$set:{isActive:true,banUntil:null,banReason:''}});
+  const result=await userModel().updateOne({_id:String(req.params.id),$or:[{accountType:'user'},{accountType:{$exists:false}}]},{$set:{isActive:true,banUntil:null,banReason:''}});
   if(!result.matchedCount)return res.status(404).json({error:'User not found'});
   res.json({ok:true});
 });
