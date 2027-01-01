@@ -35,13 +35,17 @@ All Guest permissions default to disabled. Settings are checked by the backend, 
 - `POST /api/profile/avatar`: both profile-editing and image-upload permissions. Guest avatar URLs must refer to uploaded files.
 - Chat WebSocket: Chat permission at handshake and on every event; Guest session expiry and global access are rechecked; persistent per-minute and daily message limits apply.
 - `GET /api/wallet`: Guest access is denied so a Guest cannot read or spend a normal user's coin balance.
+- `GET /api/features/follows/:userId/status`, `POST /api/features/follows/:userId`, `DELETE /api/features/follows/:userId` and `GET /api/features/follows?type=followers|following`: follow relationships; Guests need the Follow permission and can follow normal accounts only.
+- `GET /api/features/gifts`, `POST /api/features/gifts/send` and `GET /api/features/gifts/received`: virtual gift catalog, sending and received-gift history. Sending checks both Gifts and Coins permissions. Gift costs are debited from the sender's own wallet.
+- `GET /api/features/wallet`: returns a separate Guest wallet and Guest coin ledger when the Coins permission is enabled. It never reads the normal `coinBalance`.
+- `GET /api/admin/guest-users` and `POST /api/admin/guest-wallets/:id/coins`: Super Admin-only Guest account overview and idempotency-protected Guest coin credit/debit.
 - Normal Admin user lists, overview counts, coin adjustments, ban/unban and delete operations exclude Guest accounts.
 
 Usage counters are stored in MongoDB with expiry and are not reset by restarting the backend. Daily counters use UTC day boundaries.
 
 ## Modules not yet available
 
-The permission switches for Follow, audio/video calls, live viewing/hosting, gifts and Guest coins are prepared for their respective modules. Their core platform services are not yet implemented. They must remain unavailable until those services and their own backend permission checks are added. Guest coins specifically require a separate Guest ledger; normal user coins are never shared with Guest accounts.
+Follow, virtual gifts and the separate Guest wallet/ledger APIs are implemented. Guest coin recharge is not available; only Super Admin can credit or debit a Guest wallet. Gift recipient earning/settlement is not yet implemented. Audio/video calls and live viewing/hosting remain unavailable until dedicated real-time calling and streaming services, signaling, permissions and moderation controls are implemented. Normal user coins are never shared with Guest accounts.
 
 ## API examples
 
@@ -50,5 +54,9 @@ The permission switches for Follow, audio/video calls, live viewing/hosting, gif
 - Upgrade Guest account: `POST /api/auth/guest/upgrade`
 - Revoke current session: `POST /api/auth/logout`
 - Super Admin settings: `GET /api/admin/guest-settings`, `PUT /api/admin/guest-settings`
+- Guest wallet: `GET /api/features/wallet`
+- Follow: `GET /api/features/follows`, `GET /api/features/follows/:userId/status`, `POST /api/features/follows/:userId`, `DELETE /api/features/follows/:userId`
+- Gifts: `GET /api/features/gifts`, `POST /api/features/gifts/send`, `GET /api/features/gifts/received`
+- Super Admin Guest wallet controls: `GET /api/admin/guest-users`, `POST /api/admin/guest-wallets/:id/coins`
 
 All authenticated Guest APIs require the normal Bearer session token. Admin Guest Settings require a Super Admin session; Staff sessions cannot read or change these settings.
