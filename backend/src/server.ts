@@ -303,7 +303,7 @@ app.get('/api/discover/profiles',auth,guestPermission('discover'),async(req:Auth
   }
   const filter:any={$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true}]};
    if(q){const safe=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');const publicId=q.toUpperCase().startsWith('DC')?q.slice(2):'';const idMatch=/^[a-f0-9]{24}$/i.test(publicId)?[{_id:publicId}]:[];filter.$and.push({$or:[...idMatch,{'profile.displayName':{$regex:safe,$options:'i'}},{'profile.country':{$regex:safe,$options:'i'}},{'profile.language':{$regex:safe,$options:'i'}}]});}
-  const users=await User.find(filter).sort({createdAt:-1}).limit(limit).select('profile createdAt');
+  const users=await User.find(filter).sort({createdAt:-1}).limit(limit).select('profile verification createdAt');
   if(req.accountType==='guest'){
     const settings:any=await getGuestSettings();
     const allowed=await consumeGuestProfiles(req.userId!,users.length,Number(settings.maxProfilesPerDay)||0);
@@ -326,7 +326,7 @@ app.get('/api/randoms/profile',auth,guestPermission('randoms'),async(req:AuthedR
   if(gender)match.$and.push({'profile.gender':gender});
   if(country)match.$and.push({'profile.country':country});
   if(language)match.$and.push({'profile.language':{$regex:language.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),$options:'i'}});
-  const users=await User.aggregate([{$match:match},{$sample:{size:1}},{$project:{profile:1,referralCode:1,referralCount:1}}]);
+  const users=await User.aggregate([{$match:match},{$sample:{size:1}},{$project:{profile:1,verification:1,referralCode:1,referralCount:1}}]);
   if(!users.length)return res.status(404).json({error:'No matching profiles found. Try changing your filters.'});
   if(req.accountType==='guest'){
     const settings:any=await getGuestSettings();
@@ -338,7 +338,7 @@ app.get('/api/users/by-public-id/:publicId',auth,guestPermission('profileViewing
   const publicId=String(req.params.publicId||'').trim().toUpperCase();
   const rawId=publicId.startsWith('DC')?publicId.slice(2):'';
   if(!/^[A-F0-9]{24}$/.test(rawId))return res.status(400).json({error:'Enter a valid Discover User ID'});
-  const user=await User.findOne({$and:[publicUserFilter(),{_id:rawId,'profile.isComplete':true,isActive:true}]}).select('profile');
+  const user=await User.findOne({$and:[publicUserFilter(),{_id:rawId,'profile.isComplete':true,isActive:true}]}).select('profile verification');
   if(!user)return res.status(404).json({error:'User not found'});
   if(req.accountType==='guest'){
     const settings:any=await getGuestSettings();
@@ -350,7 +350,7 @@ app.get('/api/users/by-public-id/:publicId',auth,guestPermission('profileViewing
 app.get('/api/profiles/:id',auth,guestPermission('profileViewing'),async(req:AuthedRequest,res)=>{
   const profileId=String(req.params.id||'');
   if(!Types.ObjectId.isValid(profileId))return res.status(400).json({error:'Invalid profile id'});
-  let user:any=await User.findOne({$and:[publicUserFilter(),{_id:profileId,'profile.isComplete':true,isActive:true}]}).select('profile');
+  let user:any=await User.findOne({$and:[publicUserFilter(),{_id:profileId,'profile.isComplete':true,isActive:true}]}).select('profile verification');
   if(!user&&req.accountType!=='guest'){
     const guest=await User.findOne({_id:profileId,accountType:'guest',isActive:true}).select('profile');
     if(guest&&chatMessages.has(conversationKey(String(req.userId),profileId))){
