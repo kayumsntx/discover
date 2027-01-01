@@ -1,5 +1,6 @@
 import {Router,Request,Response,NextFunction} from 'express';
 import mongoose,{Schema} from 'mongoose';
+import {unlink} from 'node:fs/promises';
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 
 const router=Router();
@@ -136,6 +137,29 @@ router.post('/users/:id/ban',requireAdmin,async(req,res)=>{
   const result=await userModel().updateOne({_id:String(req.params.id)},{$set:{isActive:false,banUntil,banReason:reason}});
   if(!result.matchedCount)return res.status(404).json({error:'User not found'});
   res.json({ok:true,banUntil,permanent:minutes===null});
+});
+router.delete('/users/:id',requireAdmin,async(req,res)=>{
+  const userId=String(req.params.id);
+  if(!mongoose.Types.ObjectId.isValid(userId))return res.status(400).json({error:'Invalid user id'});
+  try{
+    const User=userModel();
+    const user:any=await User.findById(userId).select('profile.avatarUrl').lean();
+    if(!user)return res.status(404).json({error:'User not found'});
+    // Disable the account first so it cannot be used while cleanup runs.
+    await User.updateOne({_id:userId},{$set:{isActive:false}});
+    await mongoose.model('Session').deleteMany({userId});
+    await mongoose.model('DiscoverCoinTransaction').deleteMany({userId});
+    await User.deleteOne({_id:userId});
+    const avatar=String(user.profile?.avatarUrl||'');
+    const match=avatar.match(/^\/api\/uploads\/([a-f0-9]{32}\.(?:jpg|png|webp))$/i);
+    if(match){
+      const uploadDir=process.env.DISCOVER_UPLOAD_DIR||'/srv/acis-data/discover/uploads';
+      await unlink(uploadDir+'/'+match[1]).catch(()=>undefined);
+    }
+    return res.json({ok:true,deleted:true});
+  }catch{
+    return res.status(500).json({error:'Could not completely delete user. Check server logs and account state.'});
+  }
 });
 router.post('/users/:id/unban',requireAdmin,async(req,res)=>{
   if(!mongoose.Types.ObjectId.isValid(String(req.params.id)))return res.status(400).json({error:'Invalid user id'});
