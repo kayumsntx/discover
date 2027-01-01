@@ -3,7 +3,7 @@ import countries from 'i18n-iso-countries';
 import enLocale from 'i18n-iso-countries/langs/en.json';
 import {Compass,Shuffle,MessageCircle,Wallet,User,Search,Sun,Moon,Phone,Video,ArrowLeft,LogOut,Radio,Camera} from 'lucide-react';
 type Profile={id:string;displayName:string;avatarUrl:string;gender:'male'|'female'|'other';country:string;language:string;bio:string;level:string;isOnline:boolean;isLive:boolean};
-type ChatMessage={id:string;from:string;to:string;text:string;sentAt:number;seenAt:number|null};
+type ChatMessage={id:string;from:string;to:string;text:string;sentAt:number;seenAt:number|null};\ntype CoinTransaction={_id:string;amount:number;balanceAfter:number;type:string;reason:string;source:string;createdAt:string};
 const API='/api';
 countries.registerLocale(enLocale);
 const COUNTRY_OPTIONS=Object.keys(countries.getAlpha2Codes())
@@ -34,7 +34,7 @@ export default function App(){
  const [chatConnected,setChatConnected]=useState(false);
  const [chatError,setChatError]=useState('');
  const [peerProfiles,setPeerProfiles]=useState<Record<string,Profile>>({});
- const [clock,setClock]=useState(Date.now());
+ const [clock,setClock]=useState(Date.now());\n const [walletBalance,setWalletBalance]=useState(0),[walletTransactions,setWalletTransactions]=useState<CoinTransaction[]>([]),[walletLoading,setWalletLoading]=useState(false),[walletError,setWalletError]=useState('');
  const chatSocket=useRef<WebSocket|null>(null);
  const headers={ 'Content-Type':'application/json', ...(token?{Authorization:'Bearer '+token}:{}) };
  async function loadMe(t:string){try{const r=await fetch(API+'/auth/me',{headers:{Authorization:'Bearer '+t}});if(!r.ok)throw new Error('Session expired');const d=await r.json();setMe(d.user);if(!d.user.displayName)setPage('Me');}catch{localStorage.removeItem('discover_token');setToken('');setMe(null);}}
@@ -49,6 +49,19 @@ export default function App(){
   setGender(me.gender||'other');
  },[me]);
  useEffect(()=>{if(page==='Discover')loadProfiles();},[page]);
+ async function loadWallet(){
+  if(!token)return;
+  setWalletLoading(true);setWalletError('');
+  try{
+   const r=await fetch(API+'/wallet',{headers:{Authorization:'Bearer '+token}});
+   const d=await r.json();
+   if(!r.ok)throw new Error(d.error||'Could not load wallet');
+   setWalletBalance(Number(d.balance||0));setWalletTransactions(Array.isArray(d.transactions)?d.transactions:[]);
+  }catch(e){setWalletError(e instanceof Error?e.message:'Could not load wallet');}
+  finally{setWalletLoading(false);}
+ }
+ useEffect(()=>{if(token&&page==='Wallet')loadWallet();},[token,page]);
+
  useEffect(()=>{
   if(!avatarFile){setAvatarPreview('');return;}
   const url=URL.createObjectURL(avatarFile);
@@ -238,6 +251,6 @@ export default function App(){
   {chatError&&<p className="form-error">{chatError}</p>}
  </div>}
  {token&&page==='Live'&&<div className="empty"><Radio/><h2>Live rooms</h2><p>Live streaming will appear here when streaming services are connected.</p></div>}
- {token&&page==='Wallet'&&<div className="wallet-panel"><h2>🪙 0 Coins</h2><p>Wallet and rewards will be enabled after secure ledger services are connected.</p></div>}
+ {token&&page==='Wallet'&&<div className="wallet-panel"><div className="sectionhead"><div><p className="eyebrow">YOUR COMBINED WALLET</p><h2>Coin balance</h2></div><button className="secondary" onClick={loadWallet} disabled={walletLoading}>{walletLoading?'Loading…':'Refresh'}</button></div><div className="wallet-balance"><span>🪙</span><strong>{walletBalance.toLocaleString()}</strong><small>Coins</small></div>{walletError&&<p className="form-error">{walletError}</p>}<div className="sectionhead"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Transaction history</h2></div><span className="muted">{walletTransactions.length} recent</span></div>{walletTransactions.length?walletTransactions.map(t=><div className="wallet-transaction" key={t._id}><div><b>{t.amount>0?'+':''}{t.amount.toLocaleString()} coins</b><small>{t.reason}</small><small>{new Date(t.createdAt).toLocaleString()}</small></div><strong>{Number(t.balanceAfter||0).toLocaleString()}</strong></div>):<p className="muted">No coin transactions yet.</p>}<p className="muted">All coin types use this one combined balance. Recharge and rewards will be added in a later stage.</p></div>}
  </section></main>;
 }
