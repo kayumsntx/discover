@@ -34,7 +34,7 @@ app.use('/api/uploads',express.static(uploadDir,{maxAge:'7d',immutable:true}));
 app.use(cors());
 app.use(express.json({limit:'1mb'}));
 app.use('/api/admin',adminRouter);
-const UserSchema=new Schema({email:{type:String,unique:true,sparse:true,lowercase:true,trim:true},phone:{type:String,unique:true,sparse:true,trim:true},passwordHash:{type:String,required:false},accountType:{type:String,enum:['user','guest','staff','admin'],default:'user',index:true},profile:{displayName:{type:String,default:''},avatarUrl:{type:String,default:''},gender:{type:String,enum:['male','female','other'],default:'other'},country:{type:String,default:''},language:{type:String,default:''},bio:{type:String,default:''},level:{type:String,default:'Lv1'},isComplete:{type:Boolean,default:false}},isActive:{type:Boolean,default:true},banUntil:{type:Date,default:null},banReason:{type:String,default:''},guestExpiresAt:{type:Date,default:null,index:true},coinBalance:{type:Number,default:0},coinAppliedOps:{type:Schema.Types.Mixed,default:{}}},{timestamps:true});
+const UserSchema=new Schema({email:{type:String,unique:true,sparse:true,lowercase:true,trim:true},phone:{type:String,unique:true,sparse:true,trim:true},passwordHash:{type:String,required:false},accountType:{type:String,enum:['user','guest','staff','admin'],default:'user',index:true},profile:{displayName:{type:String,default:''},avatarUrl:{type:String,default:''},gender:{type:String,enum:['male','female','other'],default:'other'},country:{type:String,default:''},language:{type:String,default:''},bio:{type:String,default:''},birthday:{type:Date,default:null},level:{type:String,default:'Lv1'},isComplete:{type:Boolean,default:false}},referralCode:{type:String,unique:true,sparse:true,uppercase:true,trim:true,index:true},referredBy:{type:Schema.Types.ObjectId,default:null,index:true},referralCount:{type:Number,default:0,min:0},isActive:{type:Boolean,default:true},banUntil:{type:Date,default:null},banReason:{type:String,default:''},guestExpiresAt:{type:Date,default:null,index:true},coinBalance:{type:Number,default:0},coinAppliedOps:{type:Schema.Types.Mixed,default:{}}},{timestamps:true});
 const SessionSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},tokenHash:{type:String,required:true,unique:true},expiresAt:{type:Date,required:true,expires:0}},{timestamps:true});
 const User=mongoose.model('User',UserSchema);
 const publicUserFilter=():any=>({$or:[{accountType:'user'},{accountType:{$exists:false}}]});
@@ -123,7 +123,7 @@ function guestPermission(permission:string){
 const CoinTransactionSchema=new Schema({
   userId:{type:Schema.Types.ObjectId,required:true,index:true},
   amount:{type:Number,required:true},balanceAfter:{type:Number,default:null},
-  type:{type:String,enum:['admin_adjustment','gift_sent'],required:true},
+  type:{type:String,enum:['admin_adjustment','gift_sent','referral_reward'],required:true},
   reason:{type:String,required:true,maxlength:500},source:{type:String,required:true},
   actorType:{type:String,enum:['admin','staff','system'],required:true},actorId:{type:String,required:true},
   idempotencyKey:{type:String,required:true},
@@ -139,7 +139,7 @@ async function verifyPassword(password:string,stored:string){const [salt,keyHex]
 async function issueSession(userId:Types.ObjectId,durationMs=30*24*60*60*1000){const token=randomBytes(32).toString('hex');await Session.create({userId,tokenHash:tokenHash(token),expiresAt:new Date(Date.now()+durationMs)});return token;}
 async function auth(req:AuthedRequest,res:Response,next:NextFunction){try{const value=req.headers.authorization||'';const token=value.startsWith('Bearer ')?value.slice(7):'';if(!token)return res.status(401).json({error:'Sign in required'});const session=await Session.findOne({tokenHash:tokenHash(token),expiresAt:{$gt:new Date()}});if(!session)return res.status(401).json({error:'Session expired'});const account=await User.findById(session.userId).select('isActive banUntil accountType');if(!account)return res.status(401).json({error:'Account not found'});const accountType=String(account.accountType||'user');if(accountType==='guest'){const settings:any=await getGuestSettings();if(!settings?.guestEnabled)return res.status(403).json({error:'Guest access is currently disabled'});if(!await consumeGuestRequest(session.userId,Number(settings.maxRequestsPerMinute)||0))return res.status(429).json({error:'Guest request limit reached. Try again shortly.'});}else if(accountType!=='user'){return res.status(403).json({error:'This account cannot use the user app'});}if(!account.isActive){if(account.banUntil&&account.banUntil<=new Date()){await User.updateOne({_id:account._id},{$set:{isActive:true,banUntil:null,banReason:''}});}else{return res.status(403).json({error:'This account is suspended'});}}req.userId=session.userId;req.accountType=accountType;req.sessionExpiresAt=session.expiresAt;next();}catch{return res.status(500).json({error:'Authentication failed'});}}
 function publicUserId(user:any){return 'DC'+String(user._id).replace(/[^a-f0-9]/gi,'').toUpperCase();}
-function publicProfile(user:any){return {id:String(user._id),userId:publicUserId(user),displayName:user.profile.displayName,avatarUrl:user.profile.avatarUrl,gender:user.profile.gender||'other',country:user.profile.country,language:user.profile.language,bio:user.profile.bio,level:user.profile.level,isOnline:false,isLive:false};}
+function publicProfile(user:any){return {id:String(user._id),userId:publicUserId(user),displayName:user.profile.displayName,avatarUrl:user.profile.avatarUrl,gender:user.profile.gender||'other',country:user.profile.country,language:user.profile.language,bio:user.profile.bio,level:user.profile.level,referralCode:user.referralCode||'',referralCount:Number(user.referralCount||0),isOnline:false,isLive:false};}
 app.get('/api/health',(_req,res)=>res.json({status:'ok',service:'discover-api',database:mongoose.connection.readyState===1?'connected':'not-connected'}));
 app.post('/api/auth/guest',async(req,res)=>{try{const settings:any=await getGuestSettings();if(!settings?.guestEnabled)return res.status(403).json({error:'Guest access is currently disabled'});if(!consumeGuestCreation(req,Number(settings.maxRequestsPerMinute)||0))return res.status(429).json({error:'Guest creation rate limit reached. Try again shortly.'});const durationMinutes=Math.max(5,Math.min(10080,Number(settings.sessionDurationMinutes)||60));const guestName='Guest-'+randomBytes(3).toString('hex').toUpperCase();const user=await User.create({accountType:'guest',isActive:true,guestExpiresAt:new Date(Date.now()+durationMinutes*60*1000),coinBalance:0,profile:{displayName:guestName,isComplete:false}});const durationMs=durationMinutes*60*1000;const token=await issueSession(user._id,durationMs);const expiresAt=new Date(Date.now()+durationMs);return res.status(201).json({token,user:publicProfile(user),accountType:'guest',guest:{permissions:settings.permissions||{},upgradeEnabled:settings.upgradeEnabled===true,expiresAt}});}catch(error){console.error('[GUEST CREATE ERROR]',error);return res.status(500).json({error:'Could not create guest session'});}});
 app.post('/api/auth/guest/upgrade',auth,async(req:AuthedRequest,res)=>{
@@ -168,7 +168,61 @@ app.post('/api/auth/guest/upgrade',auth,async(req:AuthedRequest,res)=>{
     return res.status(500).json({error:'Could not upgrade Guest account'});
   }
 });
-app.post('/api/auth/register',async(req,res)=>{try{const email=String(req.body.email||'').trim().toLowerCase();const phone=String(req.body.phone||'').trim();const password=String(req.body.password||'');if(!email&&!phone)return res.status(400).json({error:'Email or phone is required'});if(password.length<8)return res.status(400).json({error:'Password must be at least 8 characters'});const exists=await User.findOne(email?{email}:{phone});if(exists)return res.status(409).json({error:'Account already exists'});const user=await User.create({email:email||undefined,phone:phone||undefined,passwordHash:await hashPassword(password),accountType:'user'});const token=await issueSession(user._id);return res.status(201).json({token,user:publicProfile(user)});}catch(error:any){if(error?.code===11000)return res.status(409).json({error:'Account already exists'});return res.status(500).json({error:'Could not create account'});}});
+function referralAge(birthday:Date){const now=new Date();let age=now.getFullYear()-birthday.getFullYear();if(now.getMonth()<birthday.getMonth()||(now.getMonth()===birthday.getMonth()&&now.getDate()<birthday.getDate()))age--;return age;}
+function newReferralCode(){return randomBytes(5).toString('hex').toUpperCase();}
+async function awardReferralCoins(userId:Types.ObjectId,idempotencyKey:string,reason:string){
+  const existing=await CoinTransaction.findOne({userId,idempotencyKey}).lean();
+  if(existing?.status==='completed')return;
+  if(!existing)await CoinTransaction.create({userId,amount:5,balanceAfter:null,type:'referral_reward',reason,source:'referral',actorType:'system',actorId:'system',idempotencyKey,status:'pending'});
+  const marker='coinAppliedOps.'+idempotencyKey;
+  const updated:any=await User.findOneAndUpdate({_id:userId,[marker]:{$ne:true}},{$inc:{coinBalance:5},$set:{[marker]:true}},{new:true}).select('coinBalance').lean();
+  if(updated)await CoinTransaction.updateOne({userId,idempotencyKey},{$set:{balanceAfter:Number(updated.coinBalance||0),status:'completed'}});
+  else{
+    const current:any=await User.findById(userId).select('coinBalance').lean();
+    await CoinTransaction.updateOne({userId,idempotencyKey},{$set:{balanceAfter:Number(current?.coinBalance||0),status:'completed'}});
+  }
+}
+app.post('/api/auth/register',async(req,res)=>{
+  try{
+    const displayName=String(req.body.name||'').trim();
+    const email=String(req.body.email||'').trim().toLowerCase();
+    const phone=String(req.body.phone||'').trim();
+    const password=String(req.body.password||'');
+    const birthdayValue=String(req.body.birthday||'').trim();
+    const referralCode=String(req.body.referralCode||'').trim().toUpperCase();
+    if(displayName.length<2||displayName.length>50)return res.status(400).json({error:'Name must be 2–50 characters'});
+    if(!email&&!phone)return res.status(400).json({error:'Email or phone is required'});
+    if(email&&!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))return res.status(400).json({error:'Enter a valid email address'});
+    if(phone&&(phone.length<6||phone.length>25))return res.status(400).json({error:'Enter a valid phone number'});
+    if(password.length<8||password.length>200)return res.status(400).json({error:'Password must be 8–200 characters'});
+    if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(birthdayValue))return res.status(400).json({error:'Enter your birthday'});
+    const birthday=new Date(birthdayValue+'T00:00:00.000Z');
+    if(Number.isNaN(birthday.getTime())||birthday.toISOString().slice(0,10)!==birthdayValue)return res.status(400).json({error:'Enter a valid birthday'});
+    if(referralAge(birthday)<18)return res.status(403).json({error:'You must be at least 18 years old to join Discover'});
+    const exists=await User.findOne({$or:[...(email?[{email}]:[]),...(phone?[{phone}]:[])]}).select('_id');
+    if(exists)return res.status(409).json({error:'Account already exists'});
+    let referrer:any=null;
+    if(referralCode){
+      if(!/^[A-Z0-9]{8,16}$/.test(referralCode))return res.status(400).json({error:'Enter a valid referral code'});
+      referrer=await User.findOne({referralCode,accountType:'user',isActive:true}).select('_id referralCode');
+      if(!referrer)return res.status(404).json({error:'Referral code was not found or is unavailable'});
+    }
+    let ownReferralCode=newReferralCode();
+    for(let attempt=0;attempt<3&&await User.exists({referralCode:ownReferralCode});attempt++)ownReferralCode=newReferralCode();
+    const user=await User.create({email:email||undefined,phone:phone||undefined,passwordHash:await hashPassword(password),accountType:'user',referralCode:ownReferralCode,referredBy:referrer?referrer._id:null,coinBalance:referrer?5:0,coinAppliedOps:referrer?{'referral_signup_bonus':true}:{},profile:{displayName,birthday,isComplete:false}});
+    if(referrer){
+      await CoinTransaction.create({userId:user._id,amount:5,balanceAfter:5,type:'referral_reward',reason:'Welcome referral reward',source:'referral',actorType:'system',actorId:'system',idempotencyKey:'referral_signup_bonus',status:'completed'});
+      await User.updateOne({_id:referrer._id},{$inc:{referralCount:1}});
+      await awardReferralCoins(referrer._id,'referral-'+String(user._id),'Referral signup reward');
+    }
+    const token=await issueSession(user._id);
+    return res.status(201).json({token,user:publicProfile(user),referral:{applied:!!referrer,bonusCoins:referrer?5:0}});
+  }catch(error:any){
+    if(error?.code===11000)return res.status(409).json({error:'Account or referral code already exists'});
+    console.error('[REGISTER ERROR]',error);
+    return res.status(500).json({error:'Could not create account'});
+  }
+});
 app.post('/api/auth/login',async(req,res)=>{try{const identity=String(req.body.identity||'').trim().toLowerCase();const password=String(req.body.password||'');if(!identity||!password)return res.status(400).json({error:'Enter your email/phone and password'});const user=await User.findOne({$or:[{email:identity},{phone:identity}]});if(!user||!user.passwordHash||!await verifyPassword(password,user.passwordHash))return res.status(401).json({error:'Incorrect login details'});if(user.accountType&&user.accountType!=='user')return res.status(403).json({error:'This account cannot sign in through the user app'});if(!user.isActive){if(user.banUntil&&user.banUntil<=new Date()){await User.updateOne({_id:user._id},{$set:{isActive:true,banUntil:null,banReason:''}});}else{return res.status(403).json({error:'This account is suspended'});}}const token=await issueSession(user._id);return res.json({token,user:publicProfile(user)});}catch{return res.status(500).json({error:'Could not sign in'});}});
 app.post('/api/auth/logout',async(req,res)=>{const token=(req.headers.authorization||'').replace(/^Bearer /,'');if(token&&token.length<=256)await Session.deleteOne({tokenHash:tokenHash(token)});res.json({ok:true});});
 app.get('/api/auth/me',auth,async(req:AuthedRequest,res)=>{const user=await User.findById(req.userId);if(!user)return res.status(404).json({error:'Account not found'});let guest=null;if(req.accountType==='guest'){const settings:any=await getGuestSettings();guest={permissions:settings?.permissions||{},upgradeEnabled:settings?.upgradeEnabled===true};}res.json({user:publicProfile(user),accountType:req.accountType||'user',sessionExpiresAt:req.sessionExpiresAt||null,guest});});
