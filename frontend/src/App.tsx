@@ -70,7 +70,7 @@ export default function App(){
   }catch(e){setWalletError(e instanceof Error?e.message:'Could not load wallet');}
   finally{setWalletLoading(false);}
  }
- useEffect(()=>{if(token&&page==='Wallet')loadWallet();},[token,page]);
+ useEffect(()=>{if(token&&page==='Wallet'&&accountType!=='guest')loadWallet();},[token,page,accountType]);
 
  useEffect(()=>{
   if(!avatarFile){setAvatarPreview('');return;}
@@ -297,6 +297,7 @@ export default function App(){
   {chatError&&<p className="form-error">{chatError}</p>}
  </div>}
  {token&&page==='Live'&&guestCan('liveViewing')&&<div className="empty"><Radio/><h2>Live rooms</h2><p>Live streaming will appear here when streaming services are connected.</p></div>}
- {token&&page==='Wallet'&&guestCan('coins')&&<div className="wallet-panel"><div className="sectionhead"><div><p className="eyebrow">YOUR COMBINED WALLET</p><h2>Coin balance</h2></div><button className="secondary" onClick={loadWallet} disabled={walletLoading}>{walletLoading?'Loading…':'Refresh'}</button></div><div className="wallet-balance"><span>🪙</span><strong>{walletBalance.toLocaleString()}</strong><small>Coins</small></div>{walletError&&<p className="form-error">{walletError}</p>}<div className="sectionhead"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Transaction history</h2></div><span className="muted">{walletTransactions.length} recent</span></div>{walletTransactions.length?walletTransactions.map(t=><div className="wallet-transaction" key={t._id}><div><b>{t.amount>0?'+':''}{t.amount.toLocaleString()} coins</b><small>{t.reason}</small><small>{new Date(t.createdAt).toLocaleString()}</small></div><strong>{Number(t.balanceAfter||0).toLocaleString()}</strong></div>):<p className="muted">No coin transactions yet.</p>}<p className="muted">All coin types use this one combined balance. Recharge and rewards will be added in a later stage.</p></div>}
+ {token&&page==='Wallet'&&accountType==='guest'&&guestCan('coins')&&<div className="wallet-panel"><p className="eyebrow">GUEST WALLET</p><h2>Guest coin access</h2><p>Guest coins use a separate ledger. The Guest wallet and coin transactions will become available after that ledger is implemented. Your Guest account cannot access or spend normal user coins.</p></div>}
+ {token&&page==='Wallet'&&accountType!=='guest'&&<div className="wallet-panel"><div className="sectionhead"><div><p className="eyebrow">YOUR COMBINED WALLET</p><h2>Coin balance</h2></div><button className="secondary" onClick={loadWallet} disabled={walletLoading}>{walletLoading?'Loading…':'Refresh'}</button></div><div className="wallet-balance"><span>🪙</span><strong>{walletBalance.toLocaleString()}</strong><small>Coins</small></div>{walletError&&<p className="form-error">{walletError}</p>}<div className="sectionhead"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Transaction history</h2></div><span className="muted">{walletTransactions.length} recent</span></div>{walletTransactions.length?walletTransactions.map(t=><div className="wallet-transaction" key={t._id}><div><b>{t.amount>0?'+':''}{t.amount.toLocaleString()} coins</b><small>{t.reason}</small><small>{new Date(t.createdAt).toLocaleString()}</small></div><strong>{Number(t.balanceAfter||0).toLocaleString()}</strong></div>):<p className="muted">No coin transactions yet.</p>}<p className="muted">All coin types use this one combined balance. Recharge and rewards will be added in a later stage.</p></div>}
  </section></main>;
 }
