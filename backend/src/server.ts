@@ -211,7 +211,7 @@ app.get('/api/randoms/profile',auth,guestPermission('randoms'),async(req:AuthedR
   }
   res.json({profile:publicProfile(selected)});
 });
-app.get('/api/profiles/:id',auth,guestPermission('profileViewing'),async(req:AuthedRequest,res)=>{if(!Types.ObjectId.isValid(req.params.id))return res.status(400).json({error:'Invalid profile id'});const user=await User.findOne({$and:[publicUserFilter(),{_id:req.params.id,'profile.isComplete':true,isActive:true}]}).select('profile');if(!user)return res.status(404).json({error:'Profile not found'});if(req.accountType==='guest'){const settings:any=await getGuestSettings();if(!await consumeGuestProfiles(req.userId!,1,Number(settings.maxProfilesPerDay)||0))return res.status(429).json({error:'Daily Guest profile viewing limit reached'});}res.json({profile:publicProfile(user)});});
+app.get('/api/profiles/:id',auth,guestPermission('profileViewing'),async(req:AuthedRequest,res)=>{if(!Types.ObjectId.isValid(req.params.id))return res.status(400).json({error:'Invalid profile id'});let user:any=await User.findOne({$and:[publicUserFilter(),{_id:req.params.id,'profile.isComplete':true,isActive:true}]}).select('profile');if(!user&&req.accountType!=='guest'){const guest=await User.findOne({_id:req.params.id,accountType:'guest',isActive:true}).select('profile');if(guest&&chatMessages.has(conversationKey(String(req.userId),String(req.params.id)))){const settings:any=await getGuestSettings();const activeSession=await Session.findOne({userId:req.params.id,expiresAt:{$gt:new Date()}}).select('_id');if(settings?.guestEnabled&&settings?.permissions?.chat===true&&activeSession)user=guest;}}if(!user)return res.status(404).json({error:'Profile not found'});if(req.accountType==='guest'){const settings:any=await getGuestSettings();if(!await consumeGuestProfiles(req.userId!,1,Number(settings.maxProfilesPerDay)||0))return res.status(429).json({error:'Daily Guest profile viewing limit reached'});}res.json({profile:publicProfile(user)});});
 
 // Chat messages are deliberately stored in RAM only. No MongoDB chat model exists.
 type ChatMessage = {
@@ -359,7 +359,9 @@ chatWss.on('connection', ws => {
       }
 
       if(isGuest){
+        const activeSession=await Session.findOne({userId:new Types.ObjectId(userId),expiresAt:{$gt:new Date()}}).select('_id');
         const settings:any=await getGuestSettings();
+        if(!activeSession){ws.close(4401,'Guest session expired');return;}
         if(!settings?.guestEnabled||settings?.permissions?.chat!==true){ws.close(4403,'Guest chat is disabled');return;}
         if(!await consumeGuestRequest(new Types.ObjectId(userId),Number(settings.maxRequestsPerMinute)||0)){
           sendSocket(ws,{type:'error',error:'Guest request limit reached. Try again shortly.'});return;
@@ -374,12 +376,18 @@ chatWss.on('connection', ws => {
           return;
         }
 
-        const peer = await User.findOne({
-          $and: [
-            publicUserFilter(),
-            {_id: peerId, isActive: true, 'profile.isComplete': true}
-          ]
-        }).select('_id');
+        let peer:any=null;
+        if(isGuest){
+          peer=await User.findOne({$and:[publicUserFilter(),{_id:peerId,isActive:true,'profile.isComplete':true}]}).select('_id');
+        }else{
+          const guestPeer=await User.findOne({_id:peerId,accountType:'guest',isActive:true}).select('_id');
+          if(guestPeer){
+            const settings:any=await getGuestSettings();
+            const activeGuestSession=await Session.findOne({userId:guestPeer._id,expiresAt:{$gt:new Date()}}).select('_id');
+            if(settings?.guestEnabled&&settings?.permissions?.chat===true&&activeGuestSession)peer=guestPeer;
+          }else peer=await User.findOne({$and:[publicUserFilter(),{_id:peerId,isActive:true,'profile.isComplete':true}]}).select('_id');
+          if(peer&&String((peer as any).accountType||'')==='guest'&&!chatMessages.has(conversationKey(userId,peerId)))peer=null;
+        }
 
         if (!peer) {
           sendSocket(ws, {type: 'error', error: 'Profile not found'});
@@ -443,12 +451,15 @@ chatWss.on('connection', ws => {
           return;
         }
 
-        const recipient = await User.findOne({
-          $and: [
-            publicUserFilter(),
-            {_id: to, isActive: true, 'profile.isComplete': true}
-          ]
-        }).select('_id');
+        let recipient:any=await User.findOne({$and:[publicUserFilter(),{_id:to,isActive:true,'profile.isComplete':true}]}).select('_id accountType');
+        if(!recipient){
+          const guestRecipient=await User.findOne({_id:to,accountType:'guest',isActive:true}).select('_id');
+          if(guestRecipient){
+            const settings:any=await getGuestSettings();
+            const activeGuestSession=await Session.findOne({userId:guestRecipient._id,expiresAt:{$gt:new Date()}}).select('_id');
+            if(settings?.guestEnabled&&settings?.permissions?.chat===true&&activeGuestSession)recipient=guestRecipient;
+          }
+        }
 
         if (!recipient) {
           sendSocket(ws, {type: 'error', error: 'Recipient not found'});
