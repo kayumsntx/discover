@@ -36,6 +36,17 @@ const UserSchema=new Schema({email:{type:String,unique:true,sparse:true,lowercas
 const SessionSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},tokenHash:{type:String,required:true,unique:true},expiresAt:{type:Date,required:true,expires:0}},{timestamps:true});
 const User=mongoose.model('User',UserSchema);
 const Session=mongoose.model('Session',SessionSchema);
+const CoinTransactionSchema=new Schema({
+  userId:{type:Schema.Types.ObjectId,required:true,index:true},
+  amount:{type:Number,required:true},balanceAfter:{type:Number,default:null},
+  type:{type:String,enum:['admin_adjustment'],required:true},
+  reason:{type:String,required:true,maxlength:500},source:{type:String,required:true},
+  actorType:{type:String,enum:['admin','system'],required:true},actorId:{type:String,required:true},
+  idempotencyKey:{type:String,required:true},
+  status:{type:String,enum:['pending','completed','rejected'],default:'pending',required:true}
+},{timestamps:true});
+CoinTransactionSchema.index({userId:1,idempotencyKey:1},{unique:true});
+const CoinTransaction=mongoose.models.DiscoverCoinTransaction||mongoose.model('DiscoverCoinTransaction',CoinTransactionSchema);
 type AuthedRequest=Request&{userId?:Types.ObjectId};
 const tokenHash=(token:string)=>createHash('sha256').update(token).digest('hex');
 async function hashPassword(password:string){const salt=randomBytes(16).toString('hex');const key=await scrypt(password,salt,64) as Buffer;return salt+':'+key.toString('hex');}
@@ -47,6 +58,16 @@ app.get('/api/health',(_req,res)=>res.json({status:'ok',service:'discover-api',d
 app.post('/api/auth/register',async(req,res)=>{try{const email=String(req.body.email||'').trim().toLowerCase();const phone=String(req.body.phone||'').trim();const password=String(req.body.password||'');if(!email&&!phone)return res.status(400).json({error:'Email or phone is required'});if(password.length<8)return res.status(400).json({error:'Password must be at least 8 characters'});const exists=await User.findOne(email?{email}:{phone});if(exists)return res.status(409).json({error:'Account already exists'});const user=await User.create({email:email||undefined,phone:phone||undefined,passwordHash:await hashPassword(password)});const token=await issueSession(user._id);return res.status(201).json({token,user:publicProfile(user)});}catch(error:any){if(error?.code===11000)return res.status(409).json({error:'Account already exists'});return res.status(500).json({error:'Could not create account'});}});
 app.post('/api/auth/login',async(req,res)=>{try{const identity=String(req.body.identity||'').trim().toLowerCase();const password=String(req.body.password||'');if(!identity||!password)return res.status(400).json({error:'Enter your email/phone and password'});const user=await User.findOne({$or:[{email:identity},{phone:identity}]});if(!user||!await verifyPassword(password,user.passwordHash))return res.status(401).json({error:'Incorrect login details'});if(!user.isActive){if(user.banUntil&&user.banUntil<=new Date()){await User.updateOne({_id:user._id},{$set:{isActive:true,banUntil:null,banReason:''}});}else{return res.status(403).json({error:'This account is suspended'});}}const token=await issueSession(user._id);return res.json({token,user:publicProfile(user)});}catch{return res.status(500).json({error:'Could not sign in'});}});
 app.get('/api/auth/me',auth,async(req:AuthedRequest,res)=>{const user=await User.findById(req.userId);if(!user)return res.status(404).json({error:'Account not found'});res.json({user:publicProfile(user)});});
+app.get('/api/wallet',auth,async(req:AuthedRequest,res)=>{
+  try{
+    const [user,transactions]=await Promise.all([
+      User.findById(req.userId).select('coinBalance'),
+      CoinTransaction.find({userId:req.userId,status:'completed'}).sort({createdAt:-1}).limit(50).select('amount balanceAfter type reason source createdAt').lean()
+    ]);
+    if(!user)return res.status(404).json({error:'Account not found'});
+    res.json({balance:Number(user.coinBalance||0),transactions});
+  }catch{return res.status(500).json({error:'Could not load wallet'});}
+});
 app.post('/api/profile/avatar',auth,(req,res,next)=>{
   upload.single('avatar')(req,res,(error:any)=>{
     if(error)return res.status(400).json({error:error.message||'Image upload failed'});
