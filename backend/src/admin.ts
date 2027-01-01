@@ -69,7 +69,7 @@ router.post('/users/:id/coins',requireAdmin,async(req,res)=>{
     ledger=await mongoose.model('DiscoverCoinTransaction').create({userId,amount,type:'admin_adjustment',reason,source:'admin_panel',actorType:'admin',actorId:String(session._id),idempotencyKey,status:'pending'});
   }catch(error:any){
     if(error?.code===11000){
-      const existing=await mongoose.model('DiscoverCoinTransaction').findOne({userId,idempotencyKey}).lean();
+      const existing:any=await mongoose.model('DiscoverCoinTransaction').findOne({userId,idempotencyKey}).lean();
       if(existing?.status==='completed')return res.json({ok:true,duplicate:true,balance:existing.balanceAfter,transactionId:String(existing._id)});
       return res.status(409).json({error:'This adjustment is already processing or was rejected. Refresh before retrying.'});
     }
