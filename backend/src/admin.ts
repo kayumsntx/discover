@@ -54,6 +54,14 @@ const GuestSettingsSchema=new Schema({
 const GuestSettings=mongoose.models.DiscoverGuestSettings||
   mongoose.model('DiscoverGuestSettings',GuestSettingsSchema);
 
+export async function getGuestSettings(){
+  return GuestSettings.findOneAndUpdate(
+    {key:'global'},
+    {$setOnInsert:{key:'global'}},
+    {new:true,upsert:true,setDefaultsOnInsert:true}
+  ).lean();
+}
+
 const GUEST_PERMISSION_KEYS=[
   'discover','randoms','profileViewing','search','follow','chat',
   'audioCalls','videoCalls','liveViewing','liveHosting','gifts',
