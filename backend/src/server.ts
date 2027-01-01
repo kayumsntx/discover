@@ -119,7 +119,6 @@ function guestPermission(permission:string){
     }catch(error){console.error('[GUEST REQUEST LIMIT ERROR]',error);return res.status(500).json({error:'Could not validate Guest usage'});}
   };
 }
-app.use('/api/features',createFeatureRouter(auth,guestPermission));
 
 const CoinTransactionSchema=new Schema({
   userId:{type:Schema.Types.ObjectId,required:true,index:true},
@@ -132,6 +131,7 @@ const CoinTransactionSchema=new Schema({
 },{timestamps:true});
 CoinTransactionSchema.index({userId:1,idempotencyKey:1},{unique:true});
 const CoinTransaction=mongoose.models.DiscoverCoinTransaction||mongoose.model('DiscoverCoinTransaction',CoinTransactionSchema);
+app.use('/api/features',createFeatureRouter(auth,guestPermission));
 type AuthedRequest=Request&{userId?:Types.ObjectId;accountType?:string;sessionExpiresAt?:Date};
 const tokenHash=(token:string)=>createHash('sha256').update(token).digest('hex');
 async function hashPassword(password:string){const salt=randomBytes(16).toString('hex');const key=await scrypt(password,salt,64) as Buffer;return salt+':'+key.toString('hex');}
