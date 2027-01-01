@@ -139,7 +139,7 @@ function guestPermission(permission:string){
 const CoinTransactionSchema=new Schema({
   userId:{type:Schema.Types.ObjectId,required:true,index:true},
   amount:{type:Number,required:true},balanceAfter:{type:Number,default:null},
-  type:{type:String,enum:['admin_adjustment','gift_sent','referral_reward'],required:true},
+  type:{type:String,enum:['admin_adjustment','gift_sent','referral_reward','otp_reward'],required:true},
   reason:{type:String,required:true,maxlength:500},source:{type:String,required:true},
   actorType:{type:String,enum:['admin','staff','system'],required:true},actorId:{type:String,required:true},
   idempotencyKey:{type:String,required:true},
@@ -147,6 +147,18 @@ const CoinTransactionSchema=new Schema({
 },{timestamps:true});
 CoinTransactionSchema.index({userId:1,idempotencyKey:1},{unique:true});
 const CoinTransaction=mongoose.models.DiscoverCoinTransaction||mongoose.model('DiscoverCoinTransaction',CoinTransactionSchema);
+const OtpChallengeSchema=new Schema({
+  userId:{type:Schema.Types.ObjectId,required:true,index:true},
+  channel:{type:String,enum:['email','phone'],required:true},
+  destination:{type:String,required:true},
+  codeHash:{type:String,required:true},
+  attempts:{type:Number,default:0},
+  expiresAt:{type:Date,required:true,expires:0},
+  consumedAt:{type:Date,default:null}
+},{timestamps:true,collection:'discoverotpchallenges'});
+OtpChallengeSchema.index({userId:1,channel:1,createdAt:-1});
+const OtpChallenge=mongoose.models.DiscoverOtpChallenge||mongoose.model('DiscoverOtpChallenge',OtpChallengeSchema);
+
 app.use('/api/features',createFeatureRouter(auth,guestPermission));
 type AuthedRequest=Request&{userId?:Types.ObjectId;accountType?:string;sessionExpiresAt?:Date};
 const tokenHash=(token:string)=>createHash('sha256').update(token).digest('hex');
@@ -252,6 +264,72 @@ app.get('/api/wallet',auth,async(req:AuthedRequest,res)=>{
     if(!user)return res.status(404).json({error:'Account not found'});
     res.json({balance:Number(user.coinBalance||0),transactions});
   }catch{return res.status(500).json({error:'Could not load wallet'});}
+});
+
+const otpDigest=(code:string)=>createHash('sha256').update(String(process.env.DISCOVER_OTP_SECRET||process.env.SESSION_SECRET||'discover-otp-configure-a-secret')+':'+code).digest('hex');
+async function deliverOtp(channel:'email'|'phone',destination:string,code:string){
+  const message='Your Discover verification code is '+code+'. It expires in 10 minutes. Do not share this code.';
+  if(channel==='email'){
+    const key=process.env.RESEND_API_KEY||'',from=process.env.DISCOVER_EMAIL_FROM||'';
+    if(!key||!from)throw new Error('Email OTP provider is not configured');
+    const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({from,to:[destination],subject:'Your Discover verification code',text:message})});
+    if(!response.ok)throw new Error('Email delivery failed');
+    return;
+  }
+  const sid=process.env.TWILIO_ACCOUNT_SID||'',token=process.env.TWILIO_AUTH_TOKEN||'',from=process.env.TWILIO_PHONE_NUMBER||'';
+  if(!sid||!token||!from)throw new Error('SMS OTP provider is not configured');
+  const body=new URLSearchParams({To:destination,From:from,Body:message});
+  const response=await fetch('https://api.twilio.com/2010-04-01/Accounts/'+sid+'/Messages.json',{method:'POST',headers:{Authorization:'Basic '+Buffer.from(sid+':'+token).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},body});
+  if(!response.ok)throw new Error('SMS delivery failed');
+}
+app.get('/api/otp/status',auth,async(req:AuthedRequest,res)=>{
+  if(req.accountType==='guest')return res.status(403).json({error:'Guest accounts cannot verify contacts'});
+  const user:any=await User.findById(req.userId).select('email phone contactVerification').lean();
+  if(!user)return res.status(404).json({error:'Account not found'});
+  return res.json({email:user.email||'',phone:user.phone||'',emailVerified:user.contactVerification?.emailVerified===true,phoneVerified:user.contactVerification?.phoneVerified===true,firstRewardClaimed:user.contactVerification?.firstRewardClaimed===true});
+});
+app.post('/api/otp/send',auth,async(req:AuthedRequest,res)=>{
+  if(req.accountType==='guest')return res.status(403).json({error:'Guest accounts cannot verify contacts'});
+  const channel=String(req.body.channel||'') as 'email'|'phone';
+  if(!['email','phone'].includes(channel))return res.status(400).json({error:'Choose email or phone verification'});
+  const user:any=await User.findById(req.userId).select('email phone contactVerification').lean();
+  if(!user)return res.status(404).json({error:'Account not found'});
+  const destination=String(channel==='email'?user.email||'':user.phone||'').trim();
+  if(!destination)return res.status(400).json({error:'Add an email address or phone number to your account first'});
+  if(user.contactVerification?.[channel+'Verified']===true)return res.status(409).json({error:'This contact is already verified'});
+  const recent=await OtpChallenge.findOne({userId:req.userId,channel,createdAt:{$gt:new Date(Date.now()-60*1000)}}).sort({createdAt:-1}).lean();
+  if(recent)return res.status(429).json({error:'Wait 60 seconds before requesting another code'});
+  const recentCount=await OtpChallenge.countDocuments({userId:req.userId,channel,createdAt:{$gt:new Date(Date.now()-30*60*1000)}});
+  if(recentCount>=5)return res.status(429).json({error:'Too many OTP requests. Try again later'});
+  const code=String(Math.floor(100000+Math.random()*900000));
+  const challenge=await OtpChallenge.create({userId:req.userId,channel,destination,codeHash:otpDigest(code),attempts:0,expiresAt:new Date(Date.now()+10*60*1000)});
+  try{await deliverOtp(channel,destination,code);}
+  catch(error:any){await OtpChallenge.deleteOne({_id:challenge._id});return res.status(503).json({error:error?.message||'OTP provider is unavailable'});}
+  return res.json({ok:true,channel,expiresInSeconds:600,resendAfterSeconds:60});
+});
+app.post('/api/otp/verify',auth,async(req:AuthedRequest,res)=>{
+  if(req.accountType==='guest')return res.status(403).json({error:'Guest accounts cannot verify contacts'});
+  const channel=String(req.body.channel||'') as 'email'|'phone';
+  const code=String(req.body.code||'').trim();
+  if(!['email','phone'].includes(channel)||!/^\d{6}$/.test(code))return res.status(400).json({error:'Enter the six-digit verification code'});
+  const challenge:any=await OtpChallenge.findOne({userId:req.userId,channel,consumedAt:null,expiresAt:{$gt:new Date()}}).sort({createdAt:-1});
+  if(!challenge)return res.status(400).json({error:'Code expired or not found. Request a new code'});
+  if(challenge.attempts>=5){await OtpChallenge.deleteOne({_id:challenge._id});return res.status(429).json({error:'Too many incorrect attempts. Request a new code'});}
+  if(challenge.codeHash!==otpDigest(code)){
+    challenge.attempts+=1;await challenge.save();
+    return res.status(400).json({error:'Incorrect verification code',attemptsRemaining:Math.max(0,5-challenge.attempts)});
+  }
+  challenge.consumedAt=new Date();await challenge.save();
+  const field='contactVerification.'+channel+'Verified';
+  const marker='contactVerification.firstRewardClaimed';
+  const update:any=await User.findOneAndUpdate({_id:req.userId,[marker]:{$ne:true}},{$set:{[field]:true,[marker]:true},$inc:{coinBalance:20}},{new:true}).select('coinBalance').lean();
+  if(update){
+    await CoinTransaction.updateOne({userId:req.userId,idempotencyKey:'first_otp_verification_bonus'},{$setOnInsert:{userId:req.userId,amount:20,balanceAfter:Number(update.coinBalance||0),type:'otp_reward',reason:'First successful contact OTP verification reward',source:'otp_verification',actorType:'system',actorId:'system',idempotencyKey:'first_otp_verification_bonus',status:'completed'}},{upsert:true});
+  }else{
+    await User.updateOne({_id:req.userId},{$set:{[field]:true}});
+  }
+  const latest:any=await User.findById(req.userId).select('contactVerification coinBalance').lean();
+  return res.json({ok:true,channel,emailVerified:latest?.contactVerification?.emailVerified===true,phoneVerified:latest?.contactVerification?.phoneVerified===true,rewardCoins:update?20:0,balance:Number(latest?.coinBalance||0)});
 });
 function verificationStatus(user:any){return {status:user?.verification?.status||'unverified',submittedAt:user?.verification?.submittedAt||null,reviewedAt:user?.verification?.reviewedAt||null,reviewNote:user?.verification?.reviewNote||''};}
 app.get('/api/verification/status',auth,async(req:AuthedRequest,res)=>{
