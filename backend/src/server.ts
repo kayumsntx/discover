@@ -192,10 +192,10 @@ app.post('/api/auth/register',async(req,res)=>{
     const referralCode=String(req.body.referralCode||'').trim().toUpperCase();
     if(displayName.length<2||displayName.length>50)return res.status(400).json({error:'Name must be 2–50 characters'});
     if(!email&&!phone)return res.status(400).json({error:'Email or phone is required'});
-    if(email&&!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))return res.status(400).json({error:'Enter a valid email address'});
+    if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return res.status(400).json({error:'Enter a valid email address'});
     if(phone&&(phone.length<6||phone.length>25))return res.status(400).json({error:'Enter a valid phone number'});
     if(password.length<8||password.length>200)return res.status(400).json({error:'Password must be 8–200 characters'});
-    if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(birthdayValue))return res.status(400).json({error:'Enter your birthday'});
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(birthdayValue))return res.status(400).json({error:'Enter your birthday'});
     const birthday=new Date(birthdayValue+'T00:00:00.000Z');
     if(Number.isNaN(birthday.getTime())||birthday.toISOString().slice(0,10)!==birthdayValue)return res.status(400).json({error:'Enter a valid birthday'});
     if(referralAge(birthday)<18)return res.status(403).json({error:'You must be at least 18 years old to join Discover'});
