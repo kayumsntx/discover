@@ -375,7 +375,7 @@ router.delete('/users/:id',access('users:delete'),async(req,res)=>{
   if(!mongoose.Types.ObjectId.isValid(userId))return res.status(400).json({error:'Invalid user id'});
   try{
     const User=userModel();
-    const user:any=await User.findOne({_id:userId,$or:[{accountType:'user'},{accountType:{$exists:false}}]}).select('profile.avatarUrl').lean();
+    const user:any=await User.findOne({_id:userId,$or:[{accountType:'user'},{accountType:{$exists:false}}]}).select('profile.avatarUrl verification.ordinaryPhotoPath verification.livePhotoPath').lean();
     if(!user)return res.status(404).json({error:'User not found'});
     // Disable the account first so it cannot be used while cleanup runs.
     await User.updateOne({_id:userId,$or:[{accountType:'user'},{accountType:{$exists:false}}]},{$set:{isActive:false}});
@@ -389,6 +389,11 @@ router.delete('/users/:id',access('users:delete'),async(req,res)=>{
     if(match){
       const uploadDir=process.env.DISCOVER_UPLOAD_DIR||'/srv/acis-data/discover/uploads';
       await unlink(uploadDir+'/'+match[1]).catch(()=>undefined);
+    }
+    const verificationBase=process.env.DISCOVER_VERIFICATION_DIR||'/srv/acis-data/discover/verification-private';
+    for(const privatePath of [user.verification?.ordinaryPhotoPath,user.verification?.livePhotoPath]){
+      const safePath=requireVerificationPath(String(privatePath||''),verificationBase);
+      if(safePath)await unlink(safePath).catch(()=>undefined);
     }
     return res.json({ok:true,deleted:true});
   }catch{
