@@ -57,6 +57,11 @@ Usage counters are stored in MongoDB with expiry and are not reset by restarting
 - Signed-in users can fetch active scheduled campaigns with `GET /api/features/ads?placement=discover|sidebar|wallet`; impression and click counters use `POST /api/features/ads/:id/impression` and `POST /api/features/ads/:id/click`.
 - Campaign billing, targeting and automated ad network integrations are not enabled.
 
+## User session security
+
+- Full accounts can inspect active sessions through `GET /api/sessions`, revoke an individual session with `DELETE /api/sessions/:id`, or revoke all other sessions with `POST /api/sessions/revoke-others`. The current session can be preserved while signing out other devices.
+- Session tokens and token hashes are never returned to the client.
+
 ## Admin audit logs
 
 - Admin and Staff write actions are recorded with actor type/ID, method and route, target ID, response status and a small allowlist of safe details. Passwords, tokens and payout account details are not copied into the audit record.
