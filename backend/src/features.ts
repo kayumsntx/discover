@@ -45,12 +45,12 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   if(!validId(target)||target===String(req.userId))return res.status(400).json({error:'Invalid follow target'});
   const account=await User.findOne({_id:target,accountType:{$ne:'guest'}}).select('_id');
   if(!account)return res.status(404).json({error:'User not found'});
-  try{await Follow.create({followerId:req.userId,followingId:target});}
+  let created=false;
+  try{await Follow.create({followerId:req.userId,followingId:target});created=true;}
   catch(error:any){if(error?.code!==11000)throw error;}
   const followers=await Follow.countDocuments({followingId:target});
-  const actor:any=await User.findById(req.userId).select('profile.displayName').lean();
-  await Notification.create({userId:target,actorId:req.userId,type:'new_follower',message:(actor?.profile?.displayName||'Someone')+' started following you'});
-  return res.status(201).json({ok:true,following:true,followers});
+  if(created){const actor:any=await User.findById(req.userId).select('profile.displayName').lean();await Notification.create({userId:target,actorId:req.userId,type:'new_follower',message:(actor?.profile?.displayName||'Someone')+' started following you'});}
+  return res.status(created?201:200).json({ok:true,following:true,duplicate:!created,followers});
  });
  router.delete('/follows/:userId',auth,guestPermission('follow'),async(req:AuthRequest,res)=>{
   const target=String(req.params.userId||'');
