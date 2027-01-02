@@ -848,7 +848,7 @@ chatWss.on('connection', ws => {
         socketsByUser.get(userId)!.add(ws);
 
         sendSocket(ws, {type: 'ready', userId});
-        sendSocket(ws, {type: 'history', messages: allMessagesFor(userId)});
+        sendSocket(ws, {type: 'history', messages: await allMessagesFor(userId)});
         return;
       }
 
@@ -968,7 +968,7 @@ chatWss.on('connection', ws => {
           if(guestPeer){
             const settings:any=await getGuestSettings();
             const activeGuestSession=await Session.findOne({userId:guestPeer._id,expiresAt:{$gt:new Date()}}).select('_id');
-            if(settings?.guestEnabled&&settings?.permissions?.chat===true&&activeGuestSession&&chatMessages.has(conversationKey(userId,peerId)))peer=guestPeer;
+            if(settings?.guestEnabled&&settings?.permissions?.chat===true&&activeGuestSession&&await hasConversationMessages(userId,peerId))peer=guestPeer;
           }else peer=await User.findOne({$and:[publicUserFilter(),{_id:peerId,isActive:true,'profile.isComplete':true}]}).select('_id');
         }
 
@@ -977,30 +977,18 @@ chatWss.on('connection', ws => {
           return;
         }
 
-        cleanupExpiredMessages();
-
-        const key = conversationKey(userId, peerId);
-        const messages = chatMessages.get(key) || [];
-        const now = Date.now();
-
-        for (const message of messages) {
-          if (message.to === userId && message.seenAt === null) {
-            message.seenAt = now;
-            const event = {
-              type: 'seen',
-              messageId: message.id,
-              seenAt: message.seenAt
-            };
-            sendUser(message.from, event);
-            sendUser(message.to, event);
+        await cleanupExpiredMessages();
+        const now=new Date();
+        const unread=await DirectMessage.find({senderId:peerId,recipientId:userId,seenAt:null}).select('_id').lean();
+        if(unread.length){
+          await DirectMessage.updateMany({senderId:peerId,recipientId:userId,seenAt:null},{$set:{seenAt:now,expiresAt:new Date(now.getTime()+MESSAGE_TTL_MS)}});
+          for(const item of unread){
+            const event={type:'seen',messageId:String(item._id),seenAt:now.getTime()};
+            sendUser(peerId,event);sendUser(userId,event);
           }
         }
-
-        sendSocket(ws, {
-          type: 'conversation',
-          peerId,
-          messages
-        });
+        const rows=await DirectMessage.find({$or:[{senderId:userId,recipientId:peerId},{senderId:peerId,recipientId:userId}]}).sort({createdAt:1,_id:1}).limit(MAX_MESSAGES_PER_CONVERSATION).lean();
+        sendSocket(ws,{type:'conversation',peerId,messages:rows.map(toChatMessage)});
         return;
       }
 
@@ -1036,7 +1024,7 @@ chatWss.on('connection', ws => {
           if(guestRecipient){
             const settings:any=await getGuestSettings();
             const activeGuestSession=await Session.findOne({userId:guestRecipient._id,expiresAt:{$gt:new Date()}}).select('_id');
-            if(settings?.guestEnabled&&settings?.permissions?.chat===true&&activeGuestSession&&chatMessages.has(conversationKey(userId,to)))recipient=guestRecipient;
+            if(settings?.guestEnabled&&settings?.permissions?.chat===true&&activeGuestSession&&await hasConversationMessages(userId,to))recipient=guestRecipient;
           }
         }
 
@@ -1051,47 +1039,27 @@ chatWss.on('connection', ws => {
           }
         }
 
-        cleanupExpiredMessages();
-        const key = conversationKey(userId, to);
-        const conversation = chatMessages.get(key) || [];
-
-        if (totalChatMessages() >= MAX_MESSAGES_TOTAL ||
-            conversation.length >= MAX_MESSAGES_PER_CONVERSATION) {
-          sendSocket(ws, {type: 'error', error: 'Chat is temporarily full. Try again later.'});
-          return;
+        await cleanupExpiredMessages();
+        const pairFilter={$or:[{senderId:userId,recipientId:to},{senderId:to,recipientId:userId}]};
+        const [totalMessages,conversationCount]=await Promise.all([DirectMessage.countDocuments(),DirectMessage.countDocuments(pairFilter)]);
+        if(totalMessages>=MAX_MESSAGES_TOTAL||conversationCount>=MAX_MESSAGES_PER_CONVERSATION){
+          sendSocket(ws,{type:'error',error:'Chat is temporarily full. Try again later.'});return;
         }
-
-        const message: ChatMessage = {
-          id: randomBytes(16).toString('hex'),
-          from: userId,
-          to,
-          text,
-          sentAt: now,
-          seenAt: null
-        };
-
-        conversation.push(message);
-        chatMessages.set(key, conversation);
-
-        sendUser(userId, {type: 'message', message});
-        sendUser(to, {type: 'message', message});
+        const stored=await DirectMessage.create({senderId:userId,recipientId:to,text});
+        const message=toChatMessage(stored);
+        sendUser(userId,{type:'message',message});
+        sendUser(to,{type:'message',message});
         return;
       }
 
       if (data.type === 'seen' && typeof data.messageId === 'string') {
-        cleanupExpiredMessages();
-        for (const [key, messages] of chatMessages) {
-          const message = messages.find(m => m.id === data.messageId);
-          if (message && message.to === userId && message.seenAt === null) {
-            message.seenAt = Date.now();
-            const event = {
-              type: 'seen',
-              messageId: message.id,
-              seenAt: message.seenAt
-            };
-            sendUser(message.from, event);
-            sendUser(message.to, event);
-            break;
+        await cleanupExpiredMessages();
+        if(Types.ObjectId.isValid(data.messageId)){
+          const seenAt=new Date();
+          const message:any=await DirectMessage.findOneAndUpdate({_id:data.messageId,recipientId:userId,seenAt:null},{$set:{seenAt,expiresAt:new Date(seenAt.getTime()+MESSAGE_TTL_MS)}},{new:true}).lean();
+          if(message){
+            const event={type:'seen',messageId:String(message._id),seenAt:seenAt.getTime()};
+            sendUser(String(message.senderId),event);sendUser(userId,event);
           }
         }
       }
