@@ -23,3 +23,26 @@ Room, participant presence, and report records are persisted in MongoDB. A host 
 ## Media provider is not configured
 
 The current module is a room and moderation control plane only. It does not provide live video/audio ingest, encoding, transcoding, playback, recording, chat overlay, or media moderation. API responses deliberately set `mediaAvailable: false`. A production provider or self-hosted media stack must be selected and configured before real broadcasts can start. Provider-specific credentials must stay server-side; never expose ingest secrets or signing keys to browser clients.
+
+## LiveKit media integration
+
+Discover can connect live rooms to a self-hosted LiveKit server when all three backend environment variables are configured:
+
+- `LIVEKIT_URL`: public WebSocket URL, normally `wss://...`.
+- `LIVEKIT_API_KEY`: LiveKit API key.
+- `LIVEKIT_API_SECRET`: matching secret. Keep this only in the backend environment; never put it in frontend variables or Git.
+
+After configuration, newly created rooms are assigned a LiveKit room name. The authenticated `POST /api/features/live/rooms/:id/token` endpoint issues a 10-minute participant token only to the host or a viewer who has joined the Discover room. Host tokens can publish; viewer tokens can subscribe but cannot publish. Tokens are signed server-side with HS256. Ending a host room requests LiveKit room deletion.
+
+The web client loads the official LiveKit JavaScript UMD SDK from jsDelivr and connects to the configured self-hosted server. The host publishes camera and microphone; viewers subscribe to host tracks. This external SDK script is a browser dependency, while media transport remains between browsers and the configured LiveKit server.
+
+### Self-hosted deployment requirements
+
+Run LiveKit as an isolated service with its own configuration, API key/secret and public DNS/TLS. Configure its advertised public IP, UDP media port range, TCP/TLS fallback and firewall/NAT rules according to the official [LiveKit deployment guide](https://docs.livekit.io/transport/self-hosting/deployment/). Do not reuse PackBang's MongoDB, Docker compose project, ports or credentials. Validate UDP reachability and TURN/TLS fallback from mobile networks before public launch.
+
+### Current safeguards and limitations
+
+- Existing Discover room membership, Guest permissions, block checks and Live platform toggle are still enforced before issuing a token.
+- Tokens expire after 10 minutes; request a fresh token after rejoining rather than persisting tokens.
+- Ending a room triggers LiveKit room deletion; if the media server is unreachable, Discover reports the termination failure for operator follow-up.
+- This is the first media integration pass. It still needs end-to-end tests on separate devices/networks, mobile browser camera/microphone permission testing, reconnect handling, moderation actions against LiveKit participants, capacity/load testing and monitoring before production rollout.
