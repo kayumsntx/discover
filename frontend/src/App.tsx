@@ -61,7 +61,7 @@ export default function App(){
  const [randomGender,setRandomGender]=useState(''),[randomCountry,setRandomCountry]=useState(''),[randomLanguage,setRandomLanguage]=useState(''),[randomSeen,setRandomSeen]=useState<string[]>([]),[randomBusy,setRandomBusy]=useState(false),[randomMatches,setRandomMatches]=useState<Profile[]>([]),[randomMatchesBusy,setRandomMatchesBusy]=useState(false);
  const [name,setName]=useState(''),[birthday,setBirthday]=useState(''),[phone,setPhone]=useState(''),[referralCode,setReferralCode]=useState(()=>new URLSearchParams(location.search).get('ref')||''),[country,setCountry]=useState(''),[language,setLanguage]=useState('English'),[bio,setBio]=useState(''),[gender,setGender]=useState('other'),[avatarFile,setAvatarFile]=useState<File|null>(null),[avatarPreview,setAvatarPreview]=useState(''),[selected,setSelected]=useState<Profile|null>(null),[chat,setChat]=useState<Profile|null>(null),[live,setLive]=useState<Profile|null>(null);
  const [chatMessages,setChatMessages]=useState<ChatMessage[]>([]);
- const [chatGroups,setChatGroups]=useState<ChatGroup[]>([]),[activeGroup,setActiveGroup]=useState<ChatGroup|null>(null),[groupMessages,setGroupMessages]=useState<GroupChatMessage[]>([]),[groupName,setGroupName]=useState(''),[groupMemberIds,setGroupMemberIds]=useState(''),[groupDraft,setGroupDraft]=useState(''),[groupBusy,setGroupBusy]=useState(false),[groupNotice,setGroupNotice]=useState('');
+ const [chatGroups,setChatGroups]=useState<ChatGroup[]>([]),[activeGroup,setActiveGroup]=useState<ChatGroup|null>(null),[groupMessages,setGroupMessages]=useState<GroupChatMessage[]>([]),[groupName,setGroupName]=useState(''),[groupMemberIds,setGroupMemberIds]=useState(''),[groupDraft,setGroupDraft]=useState(''),[groupInviteIds,setGroupInviteIds]=useState(''),[groupBusy,setGroupBusy]=useState(false),[groupNotice,setGroupNotice]=useState('');
  const activeGroupIdRef=useRef('');
  const [liveRooms,setLiveRooms]=useState<LiveRoom[]>([]),[liveRoom,setLiveRoom]=useState<LiveRoom|null>(null),[liveRoomTitle,setLiveRoomTitle]=useState(''),[liveRoomCategory,setLiveRoomCategory]=useState('General'),[liveBusy,setLiveBusy]=useState(false),[liveNotice,setLiveNotice]=useState('');
  const [liveMediaStatus,setLiveMediaStatus]=useState('Media is not connected.'),liveLocalVideoRef=useRef<HTMLVideoElement|null>(null),liveRemoteContainerRef=useRef<HTMLDivElement|null>(null),liveKitRoomRef=useRef<any>(null);
@@ -415,6 +415,11 @@ export default function App(){
   try{const memberIds=groupMemberIds.split(/[\\s,;]+/).map(v=>v.trim()).filter(Boolean);const r=await fetch(API+'/chat/groups',{method:'POST',headers,body:JSON.stringify({name:groupName,memberIds})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not create group');setChatGroups(old=>[d.group,...old.filter(g=>g.id!==d.group.id)]);setGroupName('');setGroupMemberIds('');setGroupNotice('Group created.');}
   catch(e){setGroupNotice(e instanceof Error?e.message:'Could not create group');}finally{setGroupBusy(false);}
  }
+ async function addGroupMembers(e:React.FormEvent){
+  e.preventDefault();if(!activeGroup||groupBusy)return;setGroupBusy(true);setGroupNotice('');
+  try{const memberIds=groupInviteIds.split(/[\\s,;]+/).map(v=>v.trim()).filter(Boolean);const r=await fetch(API+'/chat/groups/'+activeGroup.id+'/members',{method:'POST',headers,body:JSON.stringify({memberIds})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not add members');setActiveGroup(d.group);setChatGroups(old=>old.map(g=>g.id===d.group.id?d.group:g));setGroupInviteIds('');setGroupNotice('Members added.');}
+  catch(e){setGroupNotice(e instanceof Error?e.message:'Could not add members');}finally{setGroupBusy(false);}
+ }
  function openGroup(group:ChatGroup){
   setActiveGroup(group);setGroupMessages([]);setChat(null);setChatError('');setPage('Chat');
   if(chatSocket.current?.readyState===WebSocket.OPEN)chatSocket.current.send(JSON.stringify({type:'group:open',groupId:group.id}));
@@ -574,6 +579,8 @@ export default function App(){
 
  {token&&page==='Chat'&&guestCan('chat')&&activeGroup&&!chat&&<div className="chatbox">
   <div className="chathead"><button className="back" onClick={()=>setActiveGroup(null)}><ArrowLeft size={16}/></button><div><b>{activeGroup.name}</b><small>{activeGroup.members.length} members · {chatConnected?'Connected':'Connecting…'}</small></div><button className="text-button" onClick={()=>setActiveGroup(null)}>Back</button></div>
+  {activeGroup.ownerId===me?.id&&<form className="group-invite" onSubmit={addGroupMembers}><input placeholder="Add members by Discover User ID (DC…)" value={groupInviteIds} onChange={e=>setGroupInviteIds(e.target.value)}/><button className="secondary" disabled={groupBusy||!groupInviteIds.trim()}>{groupBusy?'Adding…':'Add members'}</button></form>}
+  {groupNotice&&<p className="muted group-notice">{groupNotice}</p>}
   <div className="messages">
    {groupMessages.map(m=><div className={'bubble '+(m.senderId===me?.id?'outgoing':'incoming')} key={m.id}><div>{m.text}</div><small>{activeGroup.members.find(member=>member.id===m.senderId)?.displayName||'Member'} · {new Date(m.createdAt).toLocaleString([], {hour:'2-digit',minute:'2-digit'})}</small></div>)}
    {!groupMessages.length&&<p className="muted">No group messages yet. Start the conversation.</p>}
