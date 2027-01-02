@@ -286,10 +286,10 @@ router.get('/users',access('users:view'),async(req,res)=>{
   const filter:any={$and:[{$or:[{accountType:'user'},{accountType:{$exists:false}}]}]};
   if(q){const safe=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');filter.$and.push({$or:[{email:{$regex:safe,$options:'i'}},{phone:{$regex:safe,$options:'i'}},{'profile.displayName':{$regex:safe,$options:'i'}}]});}
   const [users,total]=await Promise.all([
-    userModel().find(filter).select('email phone profile isActive createdAt coinBalance').sort({createdAt:-1}).skip((page-1)*25).limit(25).lean(),
+    userModel().find(filter).select('email phone profile isActive createdAt coinBalance diamondBalance').sort({createdAt:-1}).skip((page-1)*25).limit(25).lean(),
     userModel().countDocuments(filter)
   ]);
-  res.json({users:users.map((u:any)=>({id:String(u._id),email:u.email||'',phone:u.phone||'',displayName:u.profile?.displayName||'',avatarUrl:u.profile?.avatarUrl||'',isActive:u.isActive!==false,coinBalance:Number(u.coinBalance||0),createdAt:u.createdAt||null})),total,page,pages:Math.max(1,Math.ceil(total/25))});
+  res.json({users:users.map((u:any)=>({id:String(u._id),email:u.email||'',phone:u.phone||'',displayName:u.profile?.displayName||'',avatarUrl:u.profile?.avatarUrl||'',isActive:u.isActive!==false,coinBalance:Number(u.coinBalance||0),diamondBalance:Number(u.diamondBalance||0),createdAt:u.createdAt||null})),total,page,pages:Math.max(1,Math.ceil(total/25))});
 });
 
 
