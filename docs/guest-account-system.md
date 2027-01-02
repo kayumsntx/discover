@@ -51,6 +51,12 @@ All Guest permissions default to disabled. Settings are checked by the backend, 
 
 Usage counters are stored in MongoDB with expiry and are not reset by restarting the backend. Daily counters use UTC day boundaries.
 
+## Coin withdrawal
+
+- Admin controls withdrawals through `GET /api/admin/withdrawal-settings`, `PUT /api/admin/withdrawal-settings`, `GET /api/admin/withdrawals` and `PATCH /api/admin/withdrawals/:id`.
+- Settings include global enable/disable, minimum/maximum coins, fee percentage, minimum account age, minimum referral count and an optional requirement for Admin-approved profile verification. This is the existing manual profile-verification workflow, not automated face/liveness detection.
+- Users use `GET /api/withdrawals/eligibility`, `GET /api/withdrawals` and `POST /api/withdrawals`. Request submission reserves coins; Admin rejection refunds them through the coin ledger. Admin can approve, reject/refund or mark an approved request paid. Marking paid is a manual record only; no payout provider is connected.
+
 ## Agent program
 
 - Full accounts can apply for the Agent program through `GET /api/features/agents/me` and `POST /api/features/agents/apply`. Applications are pending until Admin review.
