@@ -5,10 +5,11 @@ A discovery and communication platform for apps, websites, tools, communities an
 ## Modules
 - Discover: browse apps, websites, tools and categories.
 - Randoms: random discovery and interest-based matching.
-- Chat: private messaging and authenticated real-time call signalling; call UI and production media infrastructure are in progress.
+- Chat: private messaging, audio/video call controls and authenticated WebRTC signalling; production TURN relay and call recovery are still required.
 - Wallet: rewards, coins and transaction history (planned).
 - Me: profile and settings.
-- Live, Admin and Creator Studio are reserved for future phases.
+- Live: room lifecycle, viewer presence and Admin moderation are implemented; media streaming provider integration remains pending.
+- Admin: platform settings, live moderation and operational controls.
 
 ## Development
 ```bash
@@ -31,4 +32,9 @@ Communication Tools
 
 The authenticated `/api/chat` WebSocket now supports call lifecycle events and relays WebRTC signalling payloads between the two participants. The caller is charged using the recipient's call rate snapshot when the call ends; the charge is recorded in the coin ledger with a call-specific idempotency key. Guest accounts are not allowed to call.
 
-See [Calling protocol](docs/CALLING.md) for event payloads and current limitations. This backend work does not yet provide the user-facing call screen, microphone/camera controls, TURN relay, or production-grade media delivery. Do not enable calling for production until those parts and billing/recovery tests are complete.
+See [Calling protocol](docs/CALLING.md) for event payloads and current limitations. The call screen and microphone/camera controls are integrated, but production TURN relay, disconnect recovery, billing reconciliation and cross-device testing remain required. Do not enable paid calling in production until those parts are complete.
+
+
+## Live streaming control plane
+
+The Live module supports room creation, active-room discovery, viewer join/leave and heartbeat presence, host room termination, user reports, and Admin/Staff moderation. Room and viewer state is persisted in MongoDB. The current implementation intentionally reports `mediaAvailable: false`: it does not ingest, encode, relay, or play live audio/video. Configure and test a media server/provider (including authenticated ingest/playback credentials, moderation hooks, and network capacity) before enabling actual broadcasting.
