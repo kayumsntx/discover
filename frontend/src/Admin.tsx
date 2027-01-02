@@ -395,7 +395,7 @@ export default function Admin(){
      <article><small>BANNED USERS</small><strong>{stats.bannedUsers.toLocaleString()}</strong><span>Restricted accounts</span></article>
     </div>
     <section className="admin-panel"><h2>Management modules</h2><p>Platform modules, moderation, rewards, withdrawals, Agent management and customer support are now configurable here.</p>
-     <div className="admin-modules"><span>Advertisement control</span><span>Combined coin wallet</span><span>Agent & referral commissions</span><span>User reports</span><span>Live moderation</span><span>Admin activity log</span><span>Platform analytics</span><span>Withdrawal review</span><span>Customer support</div>
+     <div className="admin-modules"><span>Advertisement control</span><span>Combined coin wallet</span><span>Agent & referral commissions</span><span>User reports</span><span>Live moderation</span><span>Admin activity log</span><span>Platform analytics</span><span>Withdrawal review</span><span>Customer support</span></div>
     </section>
    </>}
 
