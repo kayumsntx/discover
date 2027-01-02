@@ -4,7 +4,7 @@ import './admin.css';
 type AdminUser={id:string;email:string;phone:string;displayName:string;avatarUrl:string;isActive:boolean;coinBalance:number;createdAt:string|null};
 type Staff={id:string;name:string;email:string;permissions:string[];isActive:boolean;createdAt?:string};
 type GuestAccount={id:string;displayName:string;isActive:boolean;expiresAt:string|null;createdAt:string|null;balance:number};
-type Permission='overview:view'|'users:view'|'users:ban'|'users:unban'|'users:delete'|'coins:adjust'|'verification:view'|'verification:review'|'reports:view'|'reports:review';
+type Permission='overview:view'|'users:view'|'users:ban'|'users:unban'|'users:delete'|'coins:adjust'|'verification:view'|'verification:review'|'reports:view'|'reports:review'|'gifts:view'|'gifts:manage';
 type UserReport={id:string;reporterId:string;reporterName:string;targetUserId:string;targetName:string;targetActive:boolean;reason:string;details:string;status:string;createdAt:string|null};
 type VerificationRequest={id:string;displayName:string;email:string;phone:string;status:string;submittedAt:string|null;reviewedAt:string|null;reviewNote:string};
 
@@ -68,7 +68,9 @@ const PERMISSIONS:{id:Permission;label:string;description:string}[]=[
  {id:'verification:view',label:'View verification requests',description:'View submitted identity verification photos and statuses'},
  {id:'verification:review',label:'Review verification requests',description:'Approve or reject profile verification'},
  {id:'reports:view',label:'View user reports',description:'Review submitted user safety reports'},
- {id:'reports:review',label:'Moderate reported users',description:'Resolve reports and apply moderation actions'}
+ {id:'reports:review',label:'Moderate reported users',description:'Resolve reports and apply moderation actions'},
+ {id:'gifts:view',label:'View gift catalog',description:'View configured virtual gifts and coin prices'},
+ {id:'gifts:manage',label:'Manage gifts',description:'Create, edit, price and activate virtual gifts'}
 ];
 
 export default function Admin(){
@@ -78,7 +80,7 @@ export default function Admin(){
  const [loginMode,setLoginMode]=useState<'admin'|'staff'>('admin');
  const [email,setEmail]=useState(''),[password,setPassword]=useState('');
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
- const [section,setSection]=useState<'overview'|'users'|'staff'|'guest'|'verification'|'reports'>('overview');
+ const [section,setSection]=useState<'overview'|'users'|'staff'|'guest'|'verification'|'reports'|'gifts'>('overview');
  const [guestSettings,setGuestSettings]=useState<GuestSettings>(DEFAULT_GUEST_SETTINGS);
  const [guestBusy,setGuestBusy]=useState(false);
  const [guestAccounts,setGuestAccounts]=useState<GuestAccount[]>([]);
@@ -87,6 +89,7 @@ export default function Admin(){
  const [users,setUsers]=useState<AdminUser[]>([]);
  const [verificationRequests,setVerificationRequests]=useState<VerificationRequest[]>([]);
  const [reports,setReports]=useState<UserReport[]>([]);
+ const [giftItems,setGiftItems]=useState<{id:string;name:string;emoji:string;coinCost:number;active:boolean}[]>([]),[giftBusy,setGiftBusy]=useState(false);
  const [reportBusy,setReportBusy]=useState('');
  const [verificationNotes,setVerificationNotes]=useState<Record<string,string>>({});
  const [verificationBusy,setVerificationBusy]=useState('');
@@ -116,6 +119,7 @@ export default function Admin(){
   return d;
  }
 
+ async function saveGifts(){setGiftBusy(true);setError('');try{const d=await request('/gifts',{method:'PUT',body:JSON.stringify({gifts:giftItems})});setGiftItems(d.gifts||[]);}catch(e){setError(e instanceof Error?e.message:'Could not save gift catalog');}finally{setGiftBusy(false);}}
  async function load(){
   if(!token)return;
   setError('');
@@ -133,6 +137,7 @@ export default function Admin(){
     setStaff(d.staff||[]);
    }
    if(can('reports:view')&&section==='reports'){const d=await request('/reports?status=open');setReports(d.reports||[]);}
+   if(can('gifts:view')&&section==='gifts'){const d=await request('/gifts');setGiftItems(d.gifts||[]);}
    if(can('verification:view')&&section==='verification'){
     const d=await request('/verification/requests?status=pending');
     setVerificationRequests(d.requests||[]);
@@ -314,7 +319,8 @@ export default function Admin(){
   ...(can('users:view')?[{id:'users' as const,label:'♙ Users'}]:[]),
   ...(role==='admin'?[{id:'staff' as const,label:'♧ Staff Management'},{id:'guest' as const,label:'♙ Guest Settings'}]:[]),
   ...(can('verification:view')?[{id:'verification' as const,label:'✓ Verification'}]:[]),
-  ...(can('reports:view')?[{id:'reports' as const,label:'⚑ User Reports'}]:[])
+  ...(can('reports:view')?[{id:'reports' as const,label:'⚑ User Reports'}]:[]),
+  ...(can('gifts:view')?[{id:'gifts' as const,label:'🎁 Gift Management'}]:[])
  ];
 
  return <div className="admin-shell">
@@ -328,7 +334,7 @@ export default function Admin(){
    </div>
   </aside>
   <main className="admin-main">
-   <header><div><small>DISCOVER / ADMIN</small><h1>{section==='overview'?'Overview':section==='users'?'User management':section==='staff'?'Staff management':section==='guest'?'Guest Settings':section==='reports'?'User reports':'Profile verification'}</h1></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></header>
+   <header><div><small>DISCOVER / ADMIN</small><h1>{section==='overview'?'Overview':section==='users'?'User management':section==='staff'?'Staff management':section==='guest'?'Guest Settings':section==='reports'?'User reports':section==='gifts'?'Gift management':'Profile verification'}</h1></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></header>
    {error&&<p className="admin-error">{error}</p>}
 
    {role==='staff'&&visibleSections.length===0&&<section className="admin-panel">
@@ -378,6 +384,7 @@ export default function Admin(){
      </tr>)}
     </tbody></table>{!verificationRequests.length&&<p className="admin-muted">No pending verification requests.</p>}</div>
    </section>}
+   {section==='gifts'&&can('gifts:view')&&<section className="admin-panel"><div className="admin-staff-heading"><div><h2>Virtual gift catalog</h2><p>Manage gift names, emoji, coin prices and availability. Existing sent gifts keep their original transaction details.</p></div>{can('gifts:manage')&&<button className="admin-primary" onClick={()=>setGiftItems(old=>[...old,{id:'gift-'+crypto.randomUUID().slice(0,8),name:'New gift',emoji:'🎁',coinCost:10,active:true}])}>+ Add gift</button>}</div><div className="admin-table-wrap"><table><thead><tr><th>ID</th><th>Name</th><th>Emoji</th><th>Coin cost</th><th>Active</th></tr></thead><tbody>{giftItems.map((gift,index)=><tr key={gift.id}><td><b>{gift.id}</b></td><td><input value={gift.name} disabled={!can('gifts:manage')} maxLength={50} onChange={e=>setGiftItems(old=>old.map((g,i)=>i===index?{...g,name:e.target.value}:g))}/></td><td><input value={gift.emoji} disabled={!can('gifts:manage')} maxLength={12} onChange={e=>setGiftItems(old=>old.map((g,i)=>i===index?{...g,emoji:e.target.value}:g))}/></td><td><input type="number" min="1" max="1000000" step="1" value={gift.coinCost} disabled={!can('gifts:manage')} onChange={e=>setGiftItems(old=>old.map((g,i)=>i===index?{...g,coinCost:Number(e.target.value)}:g))}/></td><td><input type="checkbox" checked={gift.active} disabled={!can('gifts:manage')} onChange={e=>setGiftItems(old=>old.map((g,i)=>i===index?{...g,active:e.target.checked}:g))}/></td></tr>)}</tbody></table></div>{can('gifts:manage')&&<button className="admin-primary" disabled={giftBusy||!giftItems.length} onClick={saveGifts}>{giftBusy?'Saving…':'Save gift catalog'}</button>}</section>}
    {section==='reports'&&can('reports:view')&&<section className="admin-panel">
     <div className="admin-staff-heading"><div><h2>Open user reports</h2><p>Review community reports. Banning a user revokes active login sessions.</p></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></div>
     <div className="admin-table-wrap"><table><thead><tr><th>Reported user</th><th>Reporter</th><th>Reason / Details</th><th>Submitted</th><th>Moderation</th></tr></thead><tbody>
