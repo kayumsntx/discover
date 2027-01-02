@@ -1,0 +1,72 @@
+# Production operations and recovery
+
+## Health probes
+
+The API exposes lightweight probes that do not reveal credentials or internal configuration:
+
+- `GET /api/health/live` — process liveness. Returns HTTP 200 while the API process can serve requests.
+- `GET /api/health/ready` — readiness. Returns HTTP 200 only while MongoDB is connected; otherwise HTTP 503.
+- `GET /api/health` — compatibility health endpoint with the same database readiness status.
+
+Use the readiness endpoint for traffic admission and the liveness endpoint for process restart checks. A live process is not necessarily ready to serve database-backed requests.
+
+Admin → Overview → System health shows MongoDB state, process uptime, Node.js version, process memory and whether optional LiveKit, Binance Pay and payout-encryption integrations are configured. It never displays secret values.
+
+## Graceful shutdown
+
+The API handles SIGTERM and SIGINT by:
+
+1. Closing new HTTP connections.
+2. Closing authenticated chat WebSocket clients with a server-shutdown code.
+3. Waiting for the HTTP/WebSocket servers to close.
+4. Disconnecting Mongoose from MongoDB.
+
+The shutdown has a 15-second hard timeout. Configure the process manager/container stop grace period to at least 20 seconds so normal shutdown can finish.
+
+## MongoDB and private-file backups
+
+The repository provides:
+
+- `deploy/backup/discover-backup.sh` — compressed `mongodump` archive plus a tar archive of upload and verification directories when present.
+- `deploy/backup/discover-restore.sh` — destructive MongoDB restore guarded by an explicit `CONFIRM_RESTORE=YES`.
+
+Example backup environment:
+
+```bash
+export MONGODB_URI='mongodb://.../discover'
+export DISCOVER_BACKUP_DIR='/var/backups/discover'
+export DISCOVER_BACKUP_RETENTION_DAYS=14
+export DISCOVER_UPLOAD_DIR='/srv/acis-data/discover/uploads'
+export DISCOVER_VERIFICATION_DIR='/srv/acis-data/discover/verification-private'
+bash deploy/backup/discover-backup.sh
+```
+
+Schedule the backup script with the host's systemd timer or cron; the repository does not install or activate a schedule. Use a dedicated backup account and directory permissions, encrypt backup archives at rest, copy them off-host, monitor failures and disk space, and retain a recovery copy outside the production machine. Never commit database URIs or credentials.
+
+Before a restore, stop writes or put the application into maintenance mode, verify the archive and target database, and take a fresh backup of the target. Restore into an isolated staging database first whenever possible:
+
+```bash
+export MONGODB_URI='mongodb://.../discover-restore-test'
+export BACKUP_ARCHIVE='/var/backups/discover/discover-db-YYYYMMDDTHHMMSSZ.archive.gz'
+export CONFIRM_RESTORE=YES
+bash deploy/backup/discover-restore.sh
+```
+
+The MongoDB archive does not contain uploaded images or private verification files; restore the matching `discover-files-*.tar.gz` archive to the configured file-store paths as a separate, carefully reviewed operation. Verify ownership and permissions before starting the application.
+
+## Production deployment checklist
+
+- Run behind HTTPS and a reverse proxy with request-size limits and security headers.
+- Set `NODE_ENV=production`, a strong session secret and a restricted MongoDB user scoped to the Discover database.
+- Keep payout encryption, Binance Pay and LiveKit credentials only in the backend secret store/environment.
+- Keep MongoDB and LiveKit private to their required network paths; do not expose database ports publicly.
+- Monitor readiness, process restarts, MongoDB availability, disk space, backup age and backup restore tests.
+- Configure log collection and alert on repeated API errors, MongoDB disconnects, payment webhook failures and LiveKit termination failures.
+- Test camera/microphone permissions, media connectivity and LiveKit UDP/TCP fallback from separate mobile networks.
+- Load-test API, WebSocket and LiveKit capacity before opening public registration.
+
+## Current scaling limitations
+
+The API is designed and verified as a single application process. Some ephemeral controls (Guest creation counters, WebSocket connection maps and Binance certificate caches) are process-local. Multiple API replicas require shared rate-limit/session coordination, a distributed WebSocket fan-out layer and shared certificate-cache strategy. Do not horizontally scale the API until those pieces are designed and load-tested.
+
+The backup scripts and health probes are implementation templates. CI checks TypeScript and production builds; it does not run a live MongoDB restore, verify off-host backup delivery, validate a real Binance Pay merchant webhook, or perform a multi-network LiveKit test. Complete those operational acceptance tests before production launch.
