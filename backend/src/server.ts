@@ -460,6 +460,9 @@ app.get('/api/discover/profiles',auth,guestPermission('discover'),async(req:Auth
   const filter:any={$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true}]};
    if(q){const safe=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');const publicId=q.toUpperCase().startsWith('DC')?q.slice(2):'';const idMatch=/^[a-f0-9]{24}$/i.test(publicId)?[{_id:publicId}]:[];filter.$and.push({$or:[...idMatch,{'profile.displayName':{$regex:safe,$options:'i'}},{'profile.country':{$regex:safe,$options:'i'}},{'profile.language':{$regex:safe,$options:'i'}}]});}
   const followed=await DiscoverFollow.find({followerId:req.userId}).distinct('followingId');
+  const blockedRows=await DiscoverBlock.find({$or:[{blockerId:req.userId},{blockedId:req.userId}]}).select('blockerId blockedId').lean();
+  const blockedIds=blockedRows.map((row:any)=>String(row.blockerId)===String(req.userId)?row.blockedId:row.blockerId);
+  filter.$and.push({_id:{$nin:blockedIds}});
   filter.$and.push({$or:[{'profile.visibility':{$in:['public',null]}}, {_id:{$in:followed}}]});
   const users=await User.find(filter).sort({createdAt:-1}).limit(limit).select('profile verification createdAt');
   if(req.accountType==='guest'){
@@ -481,7 +484,9 @@ app.get('/api/randoms/profile',auth,guestPermission('randoms'),async(req:AuthedR
   if(gender&&!['male','female','other'].includes(gender))return res.status(400).json({error:'Invalid gender filter'});
   if(country&&(country.length<2||country.length>3))return res.status(400).json({error:'Country filter must be a 2 or 3 character code'});
   const followed=await DiscoverFollow.find({followerId:req.userId}).distinct('followingId');
-  const match:any={$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true},{_id:{$nin:[req.userId,...excluded]}},{$or:[{'profile.visibility':{$in:['public',null]}},{_id:{$in:followed}}]}]};
+  const blockedRows=await DiscoverBlock.find({$or:[{blockerId:req.userId},{blockedId:req.userId}]}).select('blockerId blockedId').lean();
+  const blockedIds=blockedRows.map((row:any)=>String(row.blockerId)===String(req.userId)?row.blockedId:row.blockerId);
+  const match:any={$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true},{_id:{$nin:[req.userId,...excluded,...blockedIds]}},{$or:[{'profile.visibility':{$in:['public',null]}},{_id:{$in:followed}}]}]};
   if(gender)match.$and.push({'profile.gender':gender});
   if(country)match.$and.push({'profile.country':country});
   if(language)match.$and.push({'profile.language':{$regex:language.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),$options:'i'}});
@@ -722,6 +727,8 @@ chatWss.on('connection', ws => {
           return;
         }
 
+        const blockedPeer=await DiscoverBlock.exists({$or:[{blockerId:userId,blockedId:peerId},{blockerId:peerId,blockedId:userId}]});
+        if(blockedPeer){sendSocket(ws,{type:'error',error:'This conversation is unavailable because one account has blocked the other'});return;}
         let peer:any=null;
         if(isGuest){
           peer=await User.findOne({$and:[publicUserFilter(),{_id:peerId,isActive:true,'profile.isComplete':true}]}).select('_id');
@@ -790,6 +797,8 @@ chatWss.on('connection', ws => {
           return;
         }
 
+        const blockedRecipient=await DiscoverBlock.exists({$or:[{blockerId:userId,blockedId:to},{blockerId:to,blockedId:userId}]});
+        if(blockedRecipient){sendSocket(ws,{type:'error',error:'You cannot message this user because one account has blocked the other'});return;}
         let recipient:any=await User.findOne({$and:[publicUserFilter(),{_id:to,isActive:true,'profile.isComplete':true}]}).select('_id accountType');
         if(!recipient){
           const guestRecipient=await User.findOne({_id:to,accountType:'guest',isActive:true}).select('_id');
