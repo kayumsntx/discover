@@ -27,8 +27,9 @@ The shutdown has a 15-second hard timeout. Configure the process manager/contain
 
 The repository provides:
 
-- `deploy/backup/discover-backup.sh` — compressed `mongodump` archive plus a tar archive of upload and verification directories when present.
+- `deploy/backup/discover-backup.sh` — compressed `mongodump` archive plus a tar archive of upload and verification directories when present. It checks archive readability and writes SHA-256 checksum sidecars.
 - `deploy/backup/discover-restore.sh` — destructive MongoDB restore guarded by an explicit `CONFIRM_RESTORE=YES`.
+- `deploy/systemd/discover-backup.service` and `discover-backup.timer` — a daily, persistent systemd schedule template. The timer is not enabled automatically.
 
 Example backup environment:
 
@@ -41,7 +42,9 @@ export DISCOVER_VERIFICATION_DIR='/srv/acis-data/discover/verification-private'
 bash deploy/backup/discover-backup.sh
 ```
 
-Schedule the backup script with the host's systemd timer or cron; the repository does not install or activate a schedule. Use a dedicated backup account and directory permissions, encrypt backup archives at rest, copy them off-host, monitor failures and disk space, and retain a recovery copy outside the production machine. Never commit database URIs or credentials.
+To install the supplied systemd template, first create a dedicated `discover-backup` service account, ensure it can read the MongoDB credential file and the configured upload/private verification directories, and create a backup directory writable only by that account. Copy the script to a stable application path such as `/opt/discover/deploy/backup/discover-backup.sh`, install the service and timer files under `/etc/systemd/system/`, and create `/etc/discover/backup.env` readable only by root and the backup service group. Set `MONGODB_URI`, `DISCOVER_BACKUP_DIR`, `DISCOVER_BACKUP_RETENTION_DAYS`, `DISCOVER_UPLOAD_DIR` and `DISCOVER_VERIFICATION_DIR` in that file. Then run `systemctl daemon-reload`, `systemctl enable --now discover-backup.timer`, and verify `systemctl list-timers discover-backup.timer` plus `journalctl -u discover-backup.service`. The supplied schedule runs daily at 02:15 host-local time with up to 15 minutes of randomized delay and catches up after downtime. Review and adapt user/group/path settings before installation; this repository does not install or activate it.
+
+Use a dedicated backup account and directory permissions, encrypt backup archives at rest, copy them off-host, monitor failures and disk space, and retain a recovery copy outside the production machine. Never commit database URIs or credentials.
 
 Before a restore, stop writes or put the application into maintenance mode, verify the archive and target database, and take a fresh backup of the target. Restore into an isolated staging database first whenever possible:
 
