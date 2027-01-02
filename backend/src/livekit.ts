@@ -1,5 +1,8 @@
 import {createHmac} from 'node:crypto';
-export function liveKitConfigured(){return !!(process.env.LIVEKIT_URL&&process.env.LIVEKIT_API_KEY&&process.env.LIVEKIT_API_SECRET);}
+export function liveKitConfigured(){
+ const url=String(process.env.LIVEKIT_URL||'').trim(),key=String(process.env.LIVEKIT_API_KEY||'').trim(),secret=String(process.env.LIVEKIT_API_SECRET||'').trim();
+ return /^wss?:\\/\\//i.test(url)&&key.length>=8&&secret.length>=32&&!/^replace[-_ ]/i.test(key)&&!/^replace[-_ ]/i.test(secret);
+}
 export function liveKitToken(identity:string,room:string,canPublish:boolean,ttlSeconds=600){
  const now=Math.floor(Date.now()/1000);
  const header=Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url');
