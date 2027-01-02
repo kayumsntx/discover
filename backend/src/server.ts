@@ -603,7 +603,90 @@ app.get('/api/profiles/:id',auth,guestPermission('profileViewing'),async(req:Aut
   res.json({profile:publicProfile(user)});
 });
 
-// Chat messages are deliberately stored in RAM only. No MongoDB chat model exists.
+
+const ChatGroupSchema=new Schema({
+  name:{type:String,required:true,trim:true,minlength:3,maxlength:80},
+  ownerId:{type:Schema.Types.ObjectId,required:true,index:true},
+  memberIds:{type:[Schema.Types.ObjectId],required:true},
+  lastMessageAt:{type:Date,default:Date.now,index:true}
+},{timestamps:true,collection:'discoverchatgroups'});
+ChatGroupSchema.index({memberIds:1,lastMessageAt:-1});
+const ChatGroup=mongoose.models.DiscoverChatGroup||mongoose.model('DiscoverChatGroup',ChatGroupSchema);
+const GroupMessageSchema=new Schema({
+  groupId:{type:Schema.Types.ObjectId,required:true,index:true},
+  senderId:{type:Schema.Types.ObjectId,required:true,index:true},
+  text:{type:String,required:true,maxlength:2000}
+},{timestamps:true,collection:'discovergroupmessages'});
+GroupMessageSchema.index({groupId:1,createdAt:-1,_id:-1});
+
+function parsePublicUserId(value:string){
+  const normalized=String(value||'').trim().toUpperCase();
+  const raw=normalized.startsWith('DC')?normalized.slice(2):normalized;
+  return /^[A-F0-9]{24}$/.test(raw)?raw:'';
+}
+async function getGroupMembers(group:any){
+  const users=await User.find({_id:{$in:group.memberIds},accountType:'user',isActive:true}).select('_id profile verification').lean();
+  return users.map((user:any)=>({id:String(user._id),publicId:'DC'+String(user._id).toUpperCase(),displayName:user.profile?.displayName||'Discover member',avatarUrl:user.profile?.avatarUrl||'',verified:user.verification?.status==='verified'}));
+}
+app.post('/api/chat/groups',auth,guestPermission('chat'),async(req:AuthedRequest,res)=>{
+  if(req.accountType!=='user')return res.status(403).json({error:'Only full user accounts can create groups'});
+  const name=String(req.body?.name||'').trim();
+  if(name.length<3||name.length>80)return res.status(400).json({error:'Group name must be 3–80 characters'});
+  const requested=Array.isArray(req.body?.memberIds)?req.body.memberIds:[];
+  if(requested.length>49)return res.status(400).json({error:'A group can contain at most 50 members'});
+  const ids=Array.from(new Set([String(req.userId),...requested.map((v:any)=>parsePublicUserId(String(v))).filter(Boolean)]));
+  if(ids.length!==requested.length+1&&requested.some((v:any)=>!parsePublicUserId(String(v))))return res.status(400).json({error:'Enter valid Discover User IDs (DC followed by 24 hex characters)'});
+  if(ids.length>50)return res.status(400).json({error:'A group can contain at most 50 members'});
+  const users=await User.find({_id:{$in:ids},accountType:'user',isActive:true,'profile.isComplete':true}).select('_id').lean();
+  if(users.length!==ids.length)return res.status(400).json({error:'One or more members are unavailable'});
+  const blocked=await DiscoverBlock.exists({$or:ids.filter(id=>id!==String(req.userId)).map(id=>({blockerId:req.userId,blockedId:id})).concat(ids.filter(id=>id!==String(req.userId)).map(id=>({blockerId:id,blockedId:req.userId})))});
+  if(blocked)return res.status(403).json({error:'A group cannot be created because a block relationship exists with an invited member'});
+  const group=await ChatGroup.create({name,ownerId:req.userId,memberIds:ids});
+  return res.status(201).json({group:{id:String(group._id),name:group.name,ownerId:String(group.ownerId),memberIds:ids,members:await getGroupMembers(group),lastMessageAt:group.lastMessageAt,createdAt:group.createdAt}});
+});
+app.get('/api/chat/groups',auth,guestPermission('chat'),async(req:AuthedRequest,res)=>{
+  if(req.accountType!=='user')return res.status(403).json({error:'Group chat is available to full user accounts only'});
+  const groups=await ChatGroup.find({memberIds:req.userId}).sort({lastMessageAt:-1,updatedAt:-1}).limit(100).lean();
+  const result=await Promise.all(groups.map(async(group:any)=>{
+    const last:any=await GroupMessage.findOne({groupId:group._id}).sort({createdAt:-1,_id:-1}).lean();
+    return {id:String(group._id),name:group.name,ownerId:String(group.ownerId),memberIds:group.memberIds.map(String),members:await getGroupMembers(group),lastMessage:last?{text:last.text,senderId:String(last.senderId),createdAt:last.createdAt}:null,lastMessageAt:group.lastMessageAt};
+  }));
+  return res.json({groups:result});
+});
+app.get('/api/chat/groups/:id/messages',auth,guestPermission('chat'),async(req:AuthedRequest,res)=>{
+  if(req.accountType!=='user')return res.status(403).json({error:'Group chat is available to full user accounts only'});
+  const id=String(req.params.id||'');
+  if(!Types.ObjectId.isValid(id))return res.status(400).json({error:'Invalid group'});
+  const group:any=await ChatGroup.findOne({_id:id,memberIds:req.userId}).lean();
+  if(!group)return res.status(404).json({error:'Group not found'});
+  const limit=Math.max(1,Math.min(100,Number(req.query.limit)||50));
+  const before=String(req.query.before||'');
+  const filter:any={groupId:id};
+  if(before&&Types.ObjectId.isValid(before)){const cursor:any=await GroupMessage.findById(before).select('createdAt');if(cursor)filter.createdAt={$lt:cursor.createdAt};}
+  const rows=await GroupMessage.find(filter).sort({createdAt:-1,_id:-1}).limit(limit).lean();
+  return res.json({messages:rows.reverse().map((m:any)=>({id:String(m._id),groupId:String(m.groupId),senderId:String(m.senderId),text:m.text,createdAt:m.createdAt}))});
+});
+app.post('/api/chat/groups/:id/members',auth,guestPermission('chat'),async(req:AuthedRequest,res)=>{
+  if(req.accountType!=='user')return res.status(403).json({error:'Only full user accounts can manage group membership'});
+  const id=String(req.params.id||''),raw=Array.isArray(req.body?.memberIds)?req.body.memberIds:[];
+  if(!Types.ObjectId.isValid(id)||!raw.length||raw.length>49)return res.status(400).json({error:'Choose 1–49 valid members'});
+  const group:any=await ChatGroup.findOne({_id:id,ownerId:req.userId});
+  if(!group)return res.status(404).json({error:'Group not found or only the owner can add members'});
+  const ids=Array.from(new Set(raw.map((v:any)=>parsePublicUserId(String(v))).filter(Boolean))).filter(x=>!group.memberIds.some((m:any)=>String(m)===x));
+  if(ids.length!==new Set(raw).size)return res.status(400).json({error:'Enter valid new Discover User IDs'});
+  if(group.memberIds.length+ids.length>50)return res.status(400).json({error:'A group can contain at most 50 members'});
+  const users=await User.find({_id:{$in:ids},accountType:'user',isActive:true,'profile.isComplete':true}).select('_id').lean();
+  if(users.length!==ids.length)return res.status(400).json({error:'One or more members are unavailable'});
+  const all=[...group.memberIds.map((v:any)=>String(v)),...ids];
+  const blocked=await DiscoverBlock.exists({$or:all.flatMap((a,i)=>all.slice(i+1).flatMap(b=>[{blockerId:a,blockedId:b},{blockerId:b,blockedId:a}]))});
+  if(blocked)return res.status(403).json({error:'A block relationship exists between group members'});
+  group.memberIds=all;await group.save();
+  const updated=await getGroupMembers(group);
+  for(const memberId of all)sendUser(memberId,{type:'group:updated',group:{id:String(group._id),name:group.name,ownerId:String(group.ownerId),memberIds:all,members:updated,lastMessageAt:group.lastMessageAt}});
+  return res.json({group:{id:String(group._id),name:group.name,ownerId:String(group.ownerId),memberIds:all,members:updated,lastMessageAt:group.lastMessageAt}});
+});
+
+// Private direct messages remain in-memory with their existing short retention; group messages are persisted in MongoDB.
 type ChatMessage = {
   id: string;
   from: string;
