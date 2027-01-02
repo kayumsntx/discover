@@ -4,7 +4,7 @@ import './admin.css';
 type AdminUser={id:string;email:string;phone:string;displayName:string;avatarUrl:string;isActive:boolean;coinBalance:number;createdAt:string|null};
 type Staff={id:string;name:string;email:string;permissions:string[];isActive:boolean;createdAt?:string};
 type GuestAccount={id:string;displayName:string;isActive:boolean;expiresAt:string|null;createdAt:string|null;balance:number};
-type Permission='overview:view'|'users:view'|'users:ban'|'users:unban'|'users:delete'|'coins:adjust'|'verification:view'|'verification:review'|'reports:view'|'reports:review'|'gifts:view'|'gifts:manage'|'rewards:view'|'rewards:manage';
+type Permission='overview:view'|'users:view'|'users:ban'|'users:unban'|'users:delete'|'coins:adjust'|'verification:view'|'verification:review'|'reports:view'|'reports:review'|'gifts:view'|'gifts:manage'|'rewards:view'|'rewards:manage'|'support:view'|'support:reply'|'support:manage';
 type UserReport={id:string;reporterId:string;reporterName:string;targetUserId:string;targetName:string;targetActive:boolean;reason:string;details:string;status:string;createdAt:string|null};
 type VerificationRequest={id:string;displayName:string;email:string;phone:string;status:string;submittedAt:string|null;reviewedAt:string|null;reviewNote:string};
 
@@ -72,7 +72,10 @@ const PERMISSIONS:{id:Permission;label:string;description:string}[]=[
  {id:'gifts:view',label:'View gift catalog',description:'View configured virtual gifts and coin prices'},
  {id:'gifts:manage',label:'Manage gifts',description:'Create, edit, price and activate virtual gifts'},
  {id:'rewards:view',label:'View reward settings',description:'View platform reward amounts'},
- {id:'rewards:manage',label:'Manage rewards',description:'Configure daily, streak, referral and OTP rewards'}
+ {id:'rewards:manage',label:'Manage rewards',description:'Configure daily, streak, referral and OTP rewards'},
+ {id:'support:view',label:'View support tickets',description:'Read customer support conversations'},
+ {id:'support:reply',label:'Reply to support tickets',description:'Send replies to customers'},
+ {id:'support:manage',label:'Manage support tickets',description:'Change ticket status and close requests'}
 ];
 
 export default function Admin(){
@@ -82,7 +85,7 @@ export default function Admin(){
  const [loginMode,setLoginMode]=useState<'admin'|'staff'>('admin');
  const [email,setEmail]=useState(''),[password,setPassword]=useState('');
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
- const [section,setSection]=useState<'overview'|'users'|'staff'|'guest'|'verification'|'reports'|'gifts'|'rewards'>('overview');
+ const [section,setSection]=useState<'overview'|'users'|'staff'|'guest'|'verification'|'reports'|'gifts'|'rewards'|'support'>('overview');
  const [guestSettings,setGuestSettings]=useState<GuestSettings>(DEFAULT_GUEST_SETTINGS);
  const [guestBusy,setGuestBusy]=useState(false);
  const [guestAccounts,setGuestAccounts]=useState<GuestAccount[]>([]);
@@ -91,6 +94,7 @@ export default function Admin(){
  const [users,setUsers]=useState<AdminUser[]>([]);
  const [verificationRequests,setVerificationRequests]=useState<VerificationRequest[]>([]);
  const [reports,setReports]=useState<UserReport[]>([]);
+ const [supportTickets,setSupportTickets]=useState<{id:string;userId:string;userName:string;contact:string;subject:string;category:string;status:string;createdAt:string|null;lastMessageAt:string|null}[]>([]),[supportSelected,setSupportSelected]=useState<any>(null),[supportMessages,setSupportMessages]=useState<{id:string;senderType:string;text:string;createdAt:string|null}[]>([]),[supportReply,setSupportReply]=useState(''),[supportBusy,setSupportBusy]=useState(false),[supportStatus,setSupportStatus]=useState('open');
  const [giftItems,setGiftItems]=useState<{id:string;name:string;emoji:string;coinCost:number;active:boolean}[]>([]),[giftBusy,setGiftBusy]=useState(false);
  const [rewardSettings,setRewardSettings]=useState({dailyBaseCoins:10,weeklyStreakBonusCoins:20,referralSignupBonusCoins:5,otpVerificationBonusCoins:20}),[rewardBusy,setRewardBusy]=useState(false);
  const [reportBusy,setReportBusy]=useState('');
@@ -122,6 +126,9 @@ export default function Admin(){
   return d;
  }
 
+ async function openSupport(id:string){setSupportBusy(true);setError('');try{const d=await request('/support/tickets/'+id+'/messages');setSupportSelected(d.ticket);setSupportStatus(d.ticket.status);setSupportMessages(d.messages||[]);}catch(e){setError(e instanceof Error?e.message:'Could not open support ticket');}finally{setSupportBusy(false);}}
+ async function sendSupportReply(e:React.FormEvent){e.preventDefault();if(!supportSelected||!supportReply.trim())return;setSupportBusy(true);setError('');try{await request('/support/tickets/'+supportSelected.id+'/messages',{method:'POST',body:JSON.stringify({text:supportReply})});setSupportReply('');await openSupport(supportSelected.id);const d=await request('/support/tickets?status=all');setSupportTickets(d.tickets||[]);}catch(e){setError(e instanceof Error?e.message:'Could not send support reply');}finally{setSupportBusy(false);}}
+ async function updateSupportStatus(){if(!supportSelected)return;setSupportBusy(true);setError('');try{await request('/support/tickets/'+supportSelected.id,{method:'PATCH',body:JSON.stringify({status:supportStatus})});await openSupport(supportSelected.id);const d=await request('/support/tickets?status=all');setSupportTickets(d.tickets||[]);}catch(e){setError(e instanceof Error?e.message:'Could not update ticket');}finally{setSupportBusy(false);}}
  async function saveRewardSettings(){setRewardBusy(true);setError('');try{const d=await request('/rewards',{method:'PUT',body:JSON.stringify(rewardSettings)});setRewardSettings(d.settings||rewardSettings);}catch(e){setError(e instanceof Error?e.message:'Could not save reward settings');}finally{setRewardBusy(false);}}
  async function saveGifts(){setGiftBusy(true);setError('');try{const d=await request('/gifts',{method:'PUT',body:JSON.stringify({gifts:giftItems})});setGiftItems(d.gifts||[]);}catch(e){setError(e instanceof Error?e.message:'Could not save gift catalog');}finally{setGiftBusy(false);}}
  async function load(){
@@ -143,6 +150,7 @@ export default function Admin(){
    if(can('reports:view')&&section==='reports'){const d=await request('/reports?status=open');setReports(d.reports||[]);}
    if(can('gifts:view')&&section==='gifts'){const d=await request('/gifts');setGiftItems(d.gifts||[]);}
    if(can('rewards:view')&&section==='rewards'){const d=await request('/rewards');if(d.settings)setRewardSettings(d.settings);}
+   if(can('support:view')&&section==='support'){const d=await request('/support/tickets?status=all');setSupportTickets(d.tickets||[]);}
    if(can('verification:view')&&section==='verification'){
     const d=await request('/verification/requests?status=pending');
     setVerificationRequests(d.requests||[]);
@@ -326,7 +334,8 @@ export default function Admin(){
   ...(can('verification:view')?[{id:'verification' as const,label:'✓ Verification'}]:[]),
   ...(can('reports:view')?[{id:'reports' as const,label:'⚑ User Reports'}]:[]),
   ...(can('gifts:view')?[{id:'gifts' as const,label:'🎁 Gift Management'}]:[]),
-  ...(can('rewards:view')?[{id:'rewards' as const,label:'🪙 Reward Management'}]:[])
+  ...(can('rewards:view')?[{id:'rewards' as const,label:'🪙 Reward Management'}]:[]),
+  ...(can('support:view')?[{id:'support' as const,label:'☏ Customer Support'}]:[])
  ];
 
  return <div className="admin-shell">
@@ -340,7 +349,7 @@ export default function Admin(){
    </div>
   </aside>
   <main className="admin-main">
-   <header><div><small>DISCOVER / ADMIN</small><h1>{section==='overview'?'Overview':section==='users'?'User management':section==='staff'?'Staff management':section==='guest'?'Guest Settings':section==='reports'?'User reports':section==='gifts'?'Gift management':section==='rewards'?'Reward management':'Profile verification'}</h1></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></header>
+   <header><div><small>DISCOVER / ADMIN</small><h1>{section==='overview'?'Overview':section==='users'?'User management':section==='staff'?'Staff management':section==='guest'?'Guest Settings':section==='reports'?'User reports':section==='gifts'?'Gift management':section==='rewards'?'Reward management':section==='support'?'Customer support':'Profile verification'}</h1></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></header>
    {error&&<p className="admin-error">{error}</p>}
 
    {role==='staff'&&visibleSections.length===0&&<section className="admin-panel">
@@ -390,6 +399,7 @@ export default function Admin(){
      </tr>)}
     </tbody></table>{!verificationRequests.length&&<p className="admin-muted">No pending verification requests.</p>}</div>
    </section>}
+   {section==='support'&&can('support:view')&&<section className="admin-panel"><div className="admin-staff-heading"><div><h2>Customer support queue</h2><p>Review customer conversations, reply as Admin or Staff, and update ticket status.</p></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></div><div className="admin-table-wrap"><table><thead><tr><th>Customer</th><th>Subject</th><th>Category</th><th>Status</th><th>Last activity</th><th>Action</th></tr></thead><tbody>{supportTickets.map(t=><tr key={t.id}><td><b>{t.userName}</b><small>{t.contact||t.userId}</small></td><td>{t.subject}</td><td>{t.category}</td><td>{t.status.replace('_',' ')}</td><td>{t.lastMessageAt?new Date(t.lastMessageAt).toLocaleString():'—'}</td><td><button className="admin-unban" disabled={supportBusy} onClick={()=>openSupport(t.id)}>Open conversation</button></td></tr>)}</tbody></table>{!supportTickets.length&&<p className="admin-muted">No support tickets.</p>}</div>{supportSelected&&<div className="admin-panel"><h2>{supportSelected.subject}</h2><p className="admin-muted">{supportSelected.userId} · {supportSelected.category}</p><div className="admin-support-messages">{supportMessages.map(m=><article key={m.id}><b>{m.senderType==='user'?'Customer':m.senderType==='staff'?'Staff':'Admin'}</b><p>{m.text}</p><small>{m.createdAt?new Date(m.createdAt).toLocaleString():'—'}</small></article>)}</div>{can('support:manage')&&<div className="admin-user-tools"><select value={supportStatus} onChange={e=>setSupportStatus(e.target.value)}><option value="open">Open</option><option value="in_progress">In progress</option><option value="waiting_user">Waiting for user</option><option value="closed">Closed</option></select><button className="admin-unban" disabled={supportBusy} onClick={updateSupportStatus}>Update status</button></div>}{can('support:reply')&&<form onSubmit={sendSupportReply}><label>Reply to customer</label><textarea required maxLength={2000} value={supportReply} onChange={e=>setSupportReply(e.target.value)} placeholder="Write a reply…"/><button className="admin-primary" disabled={supportBusy||!supportReply.trim()||supportSelected.status==='closed'}>{supportBusy?'Sending…':'Send reply'}</button></form>}</div>}</section>}
    {section==='rewards'&&can('rewards:view')&&<section className="admin-panel"><h2>Platform reward settings</h2><p>Changes apply to future reward claims and new registrations. Already completed coin transactions are not changed.</p><div className="admin-form-grid"><label>Daily base reward (coins)<input type="number" min="0" max="100000" step="1" disabled={!can('rewards:manage')} value={rewardSettings.dailyBaseCoins} onChange={e=>setRewardSettings(v=>({...v,dailyBaseCoins:Number(e.target.value)}))}/></label><label>7-day streak bonus (extra coins)<input type="number" min="0" max="100000" step="1" disabled={!can('rewards:manage')} value={rewardSettings.weeklyStreakBonusCoins} onChange={e=>setRewardSettings(v=>({...v,weeklyStreakBonusCoins:Number(e.target.value)}))}/></label><label>Referral signup reward (coins)<input type="number" min="0" max="100000" step="1" disabled={!can('rewards:manage')} value={rewardSettings.referralSignupBonusCoins} onChange={e=>setRewardSettings(v=>({...v,referralSignupBonusCoins:Number(e.target.value)}))}/></label><label>First OTP verification reward (coins)<input type="number" min="0" max="100000" step="1" disabled={!can('rewards:manage')} value={rewardSettings.otpVerificationBonusCoins} onChange={e=>setRewardSettings(v=>({...v,otpVerificationBonusCoins:Number(e.target.value)}))}/></label></div>{can('rewards:manage')&&<button className="admin-primary" disabled={rewardBusy} onClick={saveRewardSettings}>{rewardBusy?'Saving…':'Save reward settings'}</button>}</section>}
    {section==='gifts'&&can('gifts:view')&&<section className="admin-panel"><div className="admin-staff-heading"><div><h2>Virtual gift catalog</h2><p>Manage gift names, emoji, coin prices and availability. Existing sent gifts keep their original transaction details.</p></div>{can('gifts:manage')&&<button className="admin-primary" onClick={()=>setGiftItems(old=>[...old,{id:'gift-'+crypto.randomUUID().slice(0,8),name:'New gift',emoji:'🎁',coinCost:10,active:true}])}>+ Add gift</button>}</div><div className="admin-table-wrap"><table><thead><tr><th>ID</th><th>Name</th><th>Emoji</th><th>Coin cost</th><th>Active</th></tr></thead><tbody>{giftItems.map((gift,index)=><tr key={gift.id}><td><b>{gift.id}</b></td><td><input value={gift.name} disabled={!can('gifts:manage')} maxLength={50} onChange={e=>setGiftItems(old=>old.map((g,i)=>i===index?{...g,name:e.target.value}:g))}/></td><td><input value={gift.emoji} disabled={!can('gifts:manage')} maxLength={12} onChange={e=>setGiftItems(old=>old.map((g,i)=>i===index?{...g,emoji:e.target.value}:g))}/></td><td><input type="number" min="1" max="1000000" step="1" value={gift.coinCost} disabled={!can('gifts:manage')} onChange={e=>setGiftItems(old=>old.map((g,i)=>i===index?{...g,coinCost:Number(e.target.value)}:g))}/></td><td><input type="checkbox" checked={gift.active} disabled={!can('gifts:manage')} onChange={e=>setGiftItems(old=>old.map((g,i)=>i===index?{...g,active:e.target.checked}:g))}/></td></tr>)}</tbody></table></div>{can('gifts:manage')&&<button className="admin-primary" disabled={giftBusy||!giftItems.length} onClick={saveGifts}>{giftBusy?'Saving…':'Save gift catalog'}</button>}</section>}
    {section==='reports'&&can('reports:view')&&<section className="admin-panel">
