@@ -7,6 +7,7 @@ type ChatMessage={id:string;from:string;to:string;text:string;sentAt:number;seen
 type ChatGroup={id:string;name:string;ownerId:string;memberIds:string[];members:{id:string;publicId:string;displayName:string;avatarUrl:string;verified:boolean}[];lastMessage?:{text:string;senderId:string;createdAt:string}|null;lastMessageAt:string};
 type GroupChatMessage={id:string;groupId:string;senderId:string;text:string;createdAt:string};
 type LiveRoom={id:string;hostId:string;hostName:string;hostAvatar?:string;title:string;category:string;viewerCount:number;startedAt:string|null;mediaAvailable:boolean;mediaProvider?:string};
+type LiveEvent={id:string;hostId:string;hostName?:string;hostAvatar?:string;title:string;category:string;description:string;scheduledAt:string;status:string;roomId:string|null;startedAt:string|null;endedAt?:string|null};
 type CoinTransaction={_id:string;amount:number;balanceAfter:number;type?:string;reason?:string;description?:string;source?:string;createdAt:string};
 type ProfileVisit={id:string;displayName:string;avatarUrl:string;lastViewedAt:string};
 type ProfilePrivacy={visibility:'public'|'followers'|'private';allowProfileVisits:boolean};
@@ -30,6 +31,7 @@ countries.registerLocale(enLocale);
 const COUNTRY_OPTIONS=Object.keys(countries.getAlpha2Codes())
  .map(code=>({code,name:countries.getName(code,'en')||code}))
  .sort((a,b)=>a.name.localeCompare(b.name));
+function toLocalDateTimeInput(date:Date){return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);}
 function countryCode(value?:string){
  if(!value)return '';
  const v=value.trim();
@@ -65,7 +67,9 @@ export default function App(){
  const [chatGroups,setChatGroups]=useState<ChatGroup[]>([]),[activeGroup,setActiveGroup]=useState<ChatGroup|null>(null),[groupMessages,setGroupMessages]=useState<GroupChatMessage[]>([]),[groupName,setGroupName]=useState(''),[groupMemberIds,setGroupMemberIds]=useState(''),[groupDraft,setGroupDraft]=useState(''),[groupInviteIds,setGroupInviteIds]=useState(''),[groupBusy,setGroupBusy]=useState(false),[groupNotice,setGroupNotice]=useState('');
  const activeGroupIdRef=useRef('');
  const [liveRooms,setLiveRooms]=useState<LiveRoom[]>([]),[liveRoom,setLiveRoom]=useState<LiveRoom|null>(null),[liveRoomTitle,setLiveRoomTitle]=useState(''),[liveRoomCategory,setLiveRoomCategory]=useState('General'),[liveBusy,setLiveBusy]=useState(false),[liveNotice,setLiveNotice]=useState('');
+ const [liveEvents,setLiveEvents]=useState<LiveEvent[]>([]),[myLiveEvents,setMyLiveEvents]=useState<LiveEvent[]>([]),[liveEventTitle,setLiveEventTitle]=useState(''),[liveEventCategory,setLiveEventCategory]=useState('General'),[liveEventDescription,setLiveEventDescription]=useState(''),[liveEventScheduledAt,setLiveEventScheduledAt]=useState(toLocalDateTimeInput(new Date(Date.now()+60*60*1000))),[liveEventBusy,setLiveEventBusy]=useState(false),[liveEventNotice,setLiveEventNotice]=useState('');
  const [liveMediaStatus,setLiveMediaStatus]=useState('Media is not connected.'),liveLocalVideoRef=useRef<HTMLVideoElement|null>(null),liveRemoteContainerRef=useRef<HTMLDivElement|null>(null),liveKitRoomRef=useRef<any>(null);
+ const [liveCameraEnabled,setLiveCameraEnabled]=useState(false),[liveMicrophoneEnabled,setLiveMicrophoneEnabled]=useState(false);
  const [chatDraft,setChatDraft]=useState('');
  const [chatConnected,setChatConnected]=useState(false);
  const [chatError,setChatError]=useState('');
