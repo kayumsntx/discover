@@ -63,6 +63,10 @@ const Agent=mongoose.models.DiscoverAgent||mongoose.model('DiscoverAgent',new Sc
 const SupportTicket=mongoose.models.DiscoverSupportTicket||mongoose.model('DiscoverSupportTicket',new Schema({userId:{type:Schema.Types.ObjectId,required:true},subject:{type:String,required:true},category:{type:String,default:'general'},status:{type:String,default:'open'},assignedTo:{type:Schema.Types.ObjectId,default:null},lastMessageAt:{type:Date,default:Date.now}},{timestamps:true,collection:'discoversupporttickets',strict:false}));
 const SupportMessage=mongoose.models.DiscoverSupportMessage||mongoose.model('DiscoverSupportMessage',new Schema({ticketId:{type:Schema.Types.ObjectId,required:true},senderType:{type:String,required:true},senderId:{type:String,required:true},text:{type:String,required:true},readAt:{type:Date,default:null}},{timestamps:true,collection:'discoversupportmessages',strict:false}));
 const DiscoverReport=mongoose.models.DiscoverReport||mongoose.model('DiscoverReport',new Schema({reporterId:{type:Schema.Types.ObjectId,required:true,index:true},targetUserId:{type:Schema.Types.ObjectId,required:true,index:true},reason:{type:String,required:true},details:{type:String,default:''},status:{type:String,enum:['open','reviewing','resolved','dismissed'],default:'open',index:true}},{timestamps:true,collection:'discoverreports'}));
+const AdminLiveRoom=mongoose.models.DiscoverLiveRoom||mongoose.model('DiscoverLiveRoom',new Schema({}, {strict:false,collection:'discoverliverooms'}));
+const AdminLiveParticipant=mongoose.models.DiscoverLiveParticipant||mongoose.model('DiscoverLiveParticipant',new Schema({}, {strict:false,collection:'discoverliveparticipants'}));
+const AdminLiveReport=mongoose.models.DiscoverLiveReport||mongoose.model('DiscoverLiveReport',new Schema({}, {strict:false,collection:'discoverlivereports'}));
+
 
 
 const GiftSettingsSchema=new Schema({key:{type:String,default:'global',unique:true},recipientDiamondSharePercent:{type:Number,default:0,min:0,max:100}},{timestamps:true,collection:'discovergiftsettings'});
@@ -360,6 +364,43 @@ router.get('/support/tickets',access('support:view'),async(req,res)=>{const stat
 router.get('/support/tickets/:id/messages',access('support:view'),async(req,res)=>{const ticket:any=await SupportTicket.findById(req.params.id).lean();if(!ticket)return res.status(404).json({error:'Support ticket not found'});const messages=await SupportMessage.find({ticketId:ticket._id}).sort({createdAt:1}).limit(200).lean();await SupportMessage.updateMany({ticketId:ticket._id,senderType:'user',readAt:null},{$set:{readAt:new Date()}});return res.json({ticket:{id:String(ticket._id),subject:ticket.subject,category:ticket.category,status:ticket.status,userId:String(ticket.userId),assignedTo:ticket.assignedTo?String(ticket.assignedTo):''},messages:messages.map((m:any)=>({id:String(m._id),senderType:m.senderType,text:m.text,createdAt:m.createdAt||null}))});});
 router.post('/support/tickets/:id/messages',access('support:reply'),async(req:AdminRequest,res)=>{const text=String(req.body.text||'').trim();if(text.length<1||text.length>2000)return res.status(400).json({error:'Reply must be 1–2,000 characters'});const ticket:any=await SupportTicket.findById(req.params.id);if(!ticket)return res.status(404).json({error:'Support ticket not found'});if(ticket.status==='closed')return res.status(409).json({error:'Ticket is closed'});const message=await SupportMessage.create({ticketId:ticket._id,senderType:req.actorType||'admin',senderId:req.actorId||'admin',text});ticket.status='waiting_user';ticket.lastMessageAt=new Date();await ticket.save();return res.status(201).json({ok:true,message:{id:String(message._id),senderType:message.senderType,text,createdAt:message.createdAt}});});
 router.patch('/support/tickets/:id',access('support:manage'),async(req:AdminRequest,res)=>{const ticket:any=await SupportTicket.findById(req.params.id);if(!ticket)return res.status(404).json({error:'Support ticket not found'});const update:any={};if(req.body.status!==undefined){const status=String(req.body.status);if(!['open','in_progress','waiting_user','closed'].includes(status))return res.status(400).json({error:'Invalid ticket status'});update.status=status;}if(req.body.assignedTo!==undefined){let assignedTo=String(req.body.assignedTo||'').trim();if(assignedTo==='me'&&req.actorType==='staff')assignedTo=String(req.actorId||'');if(!assignedTo)update.assignedTo=null;else{if(!/^[a-f0-9]{24}$/i.test(assignedTo)||!await Staff.exists({_id:assignedTo,isActive:true}))return res.status(400).json({error:'Choose an active Staff account'});update.assignedTo=assignedTo;}}if(!Object.keys(update).length)return res.status(400).json({error:'No ticket changes provided'});await SupportTicket.updateOne({_id:ticket._id},{$set:update});return res.json({ok:true,status:update.status||ticket.status,assignedTo:update.assignedTo===undefined?ticket.assignedTo:update.assignedTo});});
+
+router.get('/live/rooms',access('reports:view'),async(_req,res)=>{
+ const rooms:any[]=await AdminLiveRoom.find({status:'live'}).sort({startedAt:-1}).limit(200).lean();
+ const ids=rooms.map(x=>x._id),hostIds=rooms.map(x=>x.hostId);
+ const [counts,hosts]=await Promise.all([
+  ids.length?AdminLiveParticipant.aggregate([{$match:{roomId:{$in:ids},status:'joined'}},{$group:{_id:'$roomId',count:{$sum:1}}}]):[],
+  hostIds.length?userModel().find({_id:{$in:hostIds}}).select('profile.displayName profile.avatarUrl isActive').lean():[]
+ ]);
+ const countMap=new Map(counts.map((x:any)=>[String(x._id),Number(x.count)])),hostMap=new Map(hosts.map((x:any)=>[String(x._id),x]));
+ return res.json({rooms:rooms.map(room=>{const host:any=hostMap.get(String(room.hostId));return{id:String(room._id),hostId:String(room.hostId),hostName:host?.profile?.displayName||'Deleted user',hostActive:host?.isActive!==false,title:room.title,category:room.category,status:room.status,viewerCount:countMap.get(String(room._id))||0,startedAt:room.startedAt};})});
+});
+router.get('/live/reports',access('reports:view'),async(req,res)=>{
+ const status=String(req.query.status||'pending');if(!['pending','reviewed','dismissed','all'].includes(status))return res.status(400).json({error:'Invalid live report status'});
+ const filter:any=status==='all'?{}:{status};
+ const rows:any[]=await AdminLiveReport.find(filter).sort({createdAt:-1}).limit(200).lean();
+ const ids=[...new Set(rows.flatMap(x=>[String(x.reporterId),String(x.hostId)]))];
+ const people:any[]=ids.length?await userModel().find({_id:{$in:ids}}).select('profile.displayName').lean():[];
+ const byId=new Map(people.map((x:any)=>[String(x._id),x]));
+ return res.json({reports:rows.map(x=>({id:String(x._id),roomId:String(x.roomId),reporterId:String(x.reporterId),reporterName:(byId.get(String(x.reporterId)) as any)?.profile?.displayName||'Deleted user',hostId:String(x.hostId),hostName:(byId.get(String(x.hostId)) as any)?.profile?.displayName||'Deleted user',reason:x.reason,status:x.status,createdAt:x.createdAt||null}))});
+});
+router.patch('/live/reports/:id',access('reports:review'),async(req:AdminRequest,res)=>{
+ const id=String(req.params.id),status=String(req.body.status||''),note=String(req.body.note||'').trim().slice(0,500);
+ if(!mongoose.Types.ObjectId.isValid(id)||!['reviewed','dismissed'].includes(status))return res.status(400).json({error:'Invalid live report review'});
+ const report:any=await AdminLiveReport.findById(id);if(!report)return res.status(404).json({error:'Live report not found'});
+ report.status=status;report.reviewNote=note;report.reviewedBy=req.actorId||'';report.reviewedAt=new Date();await report.save();
+ return res.json({ok:true,status});
+});
+router.post('/live/rooms/:id/terminate',access('reports:review'),async(req:AdminRequest,res)=>{
+ const id=String(req.params.id);if(!mongoose.Types.ObjectId.isValid(id))return res.status(400).json({error:'Invalid live room'});
+ const room:any=await AdminLiveRoom.findOneAndUpdate({_id:id,status:'live'},{$set:{status:'terminated',endedAt:new Date(),endedBy:req.actorId||'admin'}},{new:true});
+ if(!room)return res.status(404).json({error:'Active live room not found'});
+ await Promise.all([
+  userModel().updateOne({_id:room.hostId},{$set:{'profile.isLive':false}}),
+  AdminLiveParticipant.updateMany({roomId:room._id,status:'joined'},{$set:{status:'left',leftAt:new Date()}})
+ ]);
+ return res.json({ok:true,roomId:String(room._id),status:'terminated'});
+});
 router.get('/reports',access('reports:view'),async(req,res)=>{
   const status=String(req.query.status||'open');if(!['open','reviewing','resolved','dismissed','all'].includes(status))return res.status(400).json({error:'Invalid report status'});
   const filter:any=status==='all'?{}:{status};const rows:any[]=await DiscoverReport.find(filter).sort({createdAt:-1}).limit(200).lean();
