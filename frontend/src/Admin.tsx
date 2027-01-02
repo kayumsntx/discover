@@ -101,7 +101,7 @@ export default function Admin(){
  const [loginMode,setLoginMode]=useState<'admin'|'staff'>('admin');
  const [email,setEmail]=useState(''),[password,setPassword]=useState('');
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
- const [section,setSection]=useState<'overview'|'users'|'staff'|'guest'|'verification'|'reports'|'gifts'|'rewards'|'support'|'agents'|'withdrawals'|'platform'|'audit'|'analytics'|'ads'|'payments'>('overview');
+ const [section,setSection]=useState<'overview'|'users'|'staff'|'guest'|'verification'|'reports'|'live'|'gifts'|'rewards'|'support'|'agents'|'withdrawals'|'platform'|'audit'|'analytics'|'ads'|'payments'>('overview');
  const [guestSettings,setGuestSettings]=useState<GuestSettings>(DEFAULT_GUEST_SETTINGS);
  const [guestBusy,setGuestBusy]=useState(false);
  const [guestAccounts,setGuestAccounts]=useState<GuestAccount[]>([]);
