@@ -255,6 +255,8 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
 
  router.post('/live/rooms/:id/token',auth,async(req:AuthRequest,res)=>{
   if(!liveKitConfigured())return res.status(503).json({error:'LiveKit media server is not configured'});
+  const platform:any=await getPlatformSettings();
+  if(platform.maintenanceMode||platform.liveEnabled!==true)return res.status(503).json({error:'Live streaming is currently disabled'});
   const roomId=String(req.params.id||'');if(!validId(roomId))return res.status(400).json({error:'Invalid live room'});
   const room:any=await LiveRoom.findOne({_id:roomId,status:'live',mediaProvider:'livekit'}).lean();
   if(!room||!room.mediaRoomId)return res.status(404).json({error:'Active LiveKit room not found'});
@@ -326,7 +328,6 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   const room:any=await LiveRoom.findOneAndUpdate({_id:roomId,hostId:req.userId,status:'live'},{$set:{status:'ended',endedAt:new Date(),endedBy:String(req.userId)}},{new:true});
   if(!room)return res.status(409).json({error:'Live room changed before it could be ended'});
   await Promise.all([User.updateOne({_id:req.userId},{$set:{'profile.isLive':false}}),LiveParticipant.updateMany({roomId:room._id,status:'joined'},{$set:{status:'left',leftAt:new Date()}})]);
-  if(room.mediaProvider==='livekit'&&room.mediaRoomId){try{await terminateLiveKitRoom(room.mediaRoomId);}catch(error){console.error('[LIVEKIT ROOM TERMINATION]',error);return res.status(502).json({error:'Room ended in Discover, but LiveKit media termination failed. Contact support.'});}}
   return res.json({ok:true,roomId:String(room._id)});
  });
  router.post('/live/rooms/:id/report',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
