@@ -39,6 +39,7 @@ All Guest permissions default to disabled. Settings are checked by the backend, 
 - `GET /api/features/notifications` and `PATCH /api/features/notifications/read`: authenticated notification inbox and mark-read support. Notifications are scoped to the signed-in user.
 - `GET /api/features/blocks`, `POST /api/features/blocks/:userId` and `DELETE /api/features/blocks/:userId`: block list, block and unblock. Blocking removes follow relationships in both directions.
 - `POST /api/features/reports`: submit a report with a validated reason and optional details. A reporter can submit one report for the same user per 24 hours; reports are stored for Admin review.
+- Admin: `GET /api/admin/reports?status=open` lists reports; `PATCH /api/admin/reports/:id` updates review status (`reviewing`, `resolved`, `dismissed`) and can apply 24-hour, 7-day or permanent bans. Report review is controlled by `reports:view` and `reports:review` Staff permissions.
 - `GET /api/features/gifts`, `POST /api/features/gifts/send` and `GET /api/features/gifts/received`: virtual gift catalog, sending and received-gift history. Sending checks both Gifts and Coins permissions. Gift costs are debited from the sender's own wallet.
 - `GET /api/features/wallet`: returns a separate Guest wallet and Guest coin ledger when the Coins permission is enabled. It never reads the normal `coinBalance`.
 - `GET /api/admin/guest-users` and `POST /api/admin/guest-wallets/:id/coins`: Super Admin-only Guest account overview and idempotency-protected Guest coin credit/debit.
