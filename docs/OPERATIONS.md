@@ -42,7 +42,29 @@ export DISCOVER_VERIFICATION_DIR='/srv/acis-data/discover/verification-private'
 bash deploy/backup/discover-backup.sh
 ```
 
-To install the supplied systemd template, first create a dedicated `discover-backup` service account, ensure it can read the MongoDB credential file and the configured upload/private verification directories, and create a backup directory writable only by that account. Copy the script to a stable application path such as `/opt/discover/deploy/backup/discover-backup.sh`, install the service and timer files under `/etc/systemd/system/`, and create `/etc/discover/backup.env` readable only by root and the backup service group. Set `MONGODB_URI`, `DISCOVER_BACKUP_DIR`, `DISCOVER_BACKUP_RETENTION_DAYS`, `DISCOVER_UPLOAD_DIR` and `DISCOVER_VERIFICATION_DIR` in that file. Then run `systemctl daemon-reload`, `systemctl enable --now discover-backup.timer`, and verify `systemctl list-timers discover-backup.timer` plus `journalctl -u discover-backup.service`. The supplied schedule runs daily at 02:15 host-local time with up to 15 minutes of randomized delay and catches up after downtime. Review and adapt user/group/path settings before installation; this repository does not install or activate it.
+To install the supplied systemd template, first create a dedicated `discover-backup` service account, ensure it can read the MongoDB credential file and the configured upload/private verification directories, and create a backup directory writable only by that account. Copy the scripts to stable application paths such as `/opt/discover/deploy/backup/` and `/opt/discover/deploy/monitoring/`, install the service and timer files under `/etc/systemd/system/`, and create `/etc/discover/backup.env` readable only by root and the backup service group. Set `MONGODB_URI`, `DISCOVER_BACKUP_DIR`, `DISCOVER_BACKUP_RETENTION_DAYS`, `DISCOVER_UPLOAD_DIR` and `DISCOVER_VERIFICATION_DIR` in that file. Then run `systemctl daemon-reload`, `systemctl enable --now discover-backup.timer`, and verify `systemctl list-timers discover-backup.timer` plus `journalctl -u discover-backup.service`. The supplied schedule runs daily at 02:15 host-local time with up to 15 minutes of randomized delay and catches up after downtime. Review and adapt user/group/path settings before installation; this repository does not install or activate it.
+
+## Monitoring and alert delivery
+
+The monitoring templates add two checks:
+
+- `deploy/monitoring/discover-monitor.sh` probes API readiness and checks that the latest MongoDB backup is within the configured age and has a valid SHA-256 sidecar.
+- `deploy/systemd/discover-monitor.service` and `discover-monitor.timer` run that check every five minutes after boot. A failed check is recorded in the systemd journal.
+- `deploy/systemd/discover-backup.service` uses `OnFailure=discover-alert.service` so a failed backup triggers an alert attempt.
+- `deploy/monitoring/discover-alert.sh` sends a small JSON `text` message to a configured HTTPS webhook. No provider-specific URL or credential is committed.
+
+Add these variables to the protected `/etc/discover/backup.env` file:
+
+```bash
+DISCOVER_HEALTH_URL=http://127.0.0.1:5000/api/health/ready
+DISCOVER_BACKUP_DIR=/var/backups/discover
+DISCOVER_MAX_BACKUP_AGE_HOURS=30
+DISCOVER_ALERT_WEBHOOK_URL=https://your-alert-provider.example/webhook
+```
+
+The default health URL assumes the API listens on port 5000; set it to the actual local API address. Keep the webhook secret in the root-controlled environment file, not in Git. Install the alert and monitor unit files, then run `systemctl daemon-reload` and `systemctl enable --now discover-monitor.timer`. Confirm operation with `systemctl list-timers discover-monitor.timer`, `systemctl start discover-monitor.service` and `journalctl -u discover-monitor.service -u discover-alert.service`. The monitor checks database backup freshness and checksum, but does not verify private-file archive freshness, off-host copies, restore success, CPU, RAM or disk capacity. Add those checks before treating this as complete production observability.
+
+If no webhook is configured, the scripts log that alert delivery was skipped; they do not claim that an alert was sent. A webhook failure is recorded in the journal. The timer and units are templates only and are not installed or enabled by repository CI.
 
 Use a dedicated backup account and directory permissions, encrypt backup archives at rest, copy them off-host, monitor failures and disk space, and retain a recovery copy outside the production machine. Never commit database URIs or credentials.
 
