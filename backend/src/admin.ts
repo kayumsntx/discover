@@ -26,6 +26,7 @@ const StaffSession=mongoose.models.DiscoverStaffSession||mongoose.model('Discove
   tokenHash:{type:String,required:true,unique:true},
   expiresAt:{type:Date,required:true,expires:0}
 },{timestamps:true,collection:'discoverstaffsessions'}));
+const DiscoverReport=mongoose.models.DiscoverReport||mongoose.model('DiscoverReport',new Schema({reporterId:{type:Schema.Types.ObjectId,required:true,index:true},targetUserId:{type:Schema.Types.ObjectId,required:true,index:true},reason:{type:String,required:true},details:{type:String,default:''},status:{type:String,enum:['open','reviewing','resolved','dismissed'],default:'open',index:true}},{timestamps:true,collection:'discoverreports'}));
 const GuestSettingsSchema=new Schema({
   key:{type:String,default:'global',unique:true},
   guestEnabled:{type:Boolean,default:false},
@@ -78,7 +79,7 @@ const GUEST_LIMITS={
 
 const STAFF_PERMISSIONS=[
   'overview:view','users:view','users:ban','users:unban',
-  'users:delete','coins:adjust','verification:view','verification:review'
+  'users:delete','coins:adjust','verification:view','verification:review','reports:view','reports:review'
 ];
 async function makeStaffPassword(password:string){
   const salt=randomBytes(16).toString('hex');
@@ -248,6 +249,29 @@ router.get('/users',access('users:view'),async(req,res)=>{
     userModel().countDocuments(filter)
   ]);
   res.json({users:users.map((u:any)=>({id:String(u._id),email:u.email||'',phone:u.phone||'',displayName:u.profile?.displayName||'',avatarUrl:u.profile?.avatarUrl||'',isActive:u.isActive!==false,coinBalance:Number(u.coinBalance||0),createdAt:u.createdAt||null})),total,page,pages:Math.max(1,Math.ceil(total/25))});
+});
+router.get('/reports',access('reports:view'),async(req,res)=>{
+  const status=String(req.query.status||'open');if(!['open','reviewing','resolved','dismissed','all'].includes(status))return res.status(400).json({error:'Invalid report status'});
+  const filter:any=status==='all'?{}:{status};const rows:any[]=await DiscoverReport.find(filter).sort({createdAt:-1}).limit(200).lean();
+  const ids=[...new Set(rows.flatMap(x=>[String(x.reporterId),String(x.targetUserId)]))];
+  const people:any[]=await userModel().find({_id:{$in:ids}}).select('profile.displayName email isActive banUntil banReason').lean();const byId=new Map(people.map(x=>[String(x._id),x]));
+  return res.json({reports:rows.map(x=>{const reporter:any=byId.get(String(x.reporterId)),target:any=byId.get(String(x.targetUserId));return{id:String(x._id),reporterId:String(x.reporterId),reporterName:reporter?.profile?.displayName||'Deleted user',targetUserId:String(x.targetUserId),targetName:target?.profile?.displayName||'Deleted user',targetActive:target?.isActive!==false,reason:x.reason,details:x.details||'',status:x.status,createdAt:x.createdAt||null,banUntil:target?.banUntil||null,banReason:target?.banReason||''};})});
+});
+router.patch('/reports/:id',access('reports:review'),async(req,res)=>{
+  const id=String(req.params.id),status=String(req.body.status||''),action=String(req.body.action||'none'),note=String(req.body.note||'').trim().slice(0,500);
+  if(!mongoose.Types.ObjectId.isValid(id))return res.status(400).json({error:'Invalid report id'});
+  if(!['reviewing','resolved','dismissed'].includes(status))return res.status(400).json({error:'Invalid report status'});
+  if(!['none','ban_24h','ban_7d','ban_permanent','unban'].includes(action))return res.status(400).json({error:'Invalid moderation action'});
+  const report:any=await DiscoverReport.findById(id).lean();if(!report)return res.status(404).json({error:'Report not found'});
+  const targetId=String(report.targetUserId);
+  if(action!=='none'){
+   const User=userModel();const update:any={};
+   if(action==='unban'){update.isActive=true;update.banUntil=null;update.banReason='';}
+   else{const mins=action==='ban_24h'?1440:action==='ban_7d'?10080:null;update.isActive=false;update.banUntil=mins?new Date(Date.now()+mins*60000):null;update.banReason=(note||'Admin report moderation').slice(0,500);}
+   const changed=await User.updateOne({_id:targetId,$or:[{accountType:'user'},{accountType:{$exists:false}}]},{$set:update});if(!changed.matchedCount)return res.status(404).json({error:'Reported user not found'});
+   if(action!=='unban')await mongoose.model('Session').deleteMany({userId:targetId});
+  }
+  await DiscoverReport.updateOne({_id:id},{$set:{status}});return res.json({ok:true,status,action});
 });
 router.get('/verification/requests',access('verification:view'),async(req,res)=>{
   const status=String(req.query.status||'pending');
