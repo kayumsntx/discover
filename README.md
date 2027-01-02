@@ -59,3 +59,8 @@ Browse curated Apps, Websites and Tools, search and filter listings, bookmark fa
 ## Random discovery and matching
 
 Randoms supports optional gender, country and language filters, session-level exclusion of recently viewed profiles, and ranked match suggestions using shared country/language and profile verification signals. Backend matching respects profile visibility, follows, blocks, account eligibility and Guest profile-view limits. Match scores are heuristic suggestions, not compatibility or identity verification claims.
+
+
+## Production operations
+
+Readiness and liveness probes, graceful API/WebSocket shutdown, Admin runtime diagnostics, and MongoDB/private-file backup and restore scripts are available. See [Production operations](docs/OPERATIONS.md) before deployment; backup scheduling, off-host storage, restore drills and multi-network load tests remain operator responsibilities.
