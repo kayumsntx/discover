@@ -1,7 +1,7 @@
 import {Router,Request,Response,NextFunction} from 'express';
 import mongoose,{Schema} from 'mongoose';
 import {decryptPayoutAccount,payoutEncryptionConfigured} from './secure.js';
-import {liveKitConfigured,terminateLiveKitRoom} from './livekit.js';
+import {liveKitConfigured,removeLiveKitParticipant,terminateLiveKitRoom} from './livekit.js';
 import {unlink} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {createHash,randomBytes,timingSafeEqual,scrypt as scryptCallback} from 'node:crypto';
@@ -375,6 +375,30 @@ router.get('/live/rooms',access('reports:view'),async(_req,res)=>{
  ]);
  const countMap=new Map(counts.map((x:any)=>[String(x._id),Number(x.count)])),hostMap=new Map(hosts.map((x:any)=>[String(x._id),x]));
  return res.json({rooms:rooms.map(room=>{const host:any=hostMap.get(String(room.hostId));return{id:String(room._id),hostId:String(room.hostId),hostName:host?.profile?.displayName||'Deleted user',hostActive:host?.isActive!==false,title:room.title,category:room.category,status:room.status,viewerCount:countMap.get(String(room._id))||0,startedAt:room.startedAt};})});
+});
+router.get('/live/rooms/:id/participants',access('reports:view'),async(req,res)=>{
+ const roomId=String(req.params.id);if(!mongoose.Types.ObjectId.isValid(roomId))return res.status(400).json({error:'Invalid live room'});
+ const room:any=await AdminLiveRoom.findOne({_id:roomId,status:'live'}).select('_id mediaProvider mediaRoomId').lean();
+ if(!room)return res.status(404).json({error:'Active live room not found'});
+ const joined:any[]=await AdminLiveParticipant.find({roomId:room._id,status:'joined'}).sort({joinedAt:1}).limit(500).lean();
+ const ids=joined.map(x=>x.userId);
+ const people:any[]=ids.length?await userModel().find({_id:{$in:ids}}).select('profile.displayName accountType isActive').lean():[];
+ const byId=new Map(people.map((x:any)=>[String(x._id),x]));
+ return res.json({participants:joined.map(x=>{const person:any=byId.get(String(x.userId));return{id:String(x.userId),name:person?.profile?.displayName||'Deleted user',accountType:person?.accountType||'user',active:person?.isActive!==false,joinedAt:x.joinedAt||null};}),mediaAvailable:room.mediaProvider==='livekit'&&liveKitConfigured()});
+});
+router.post('/live/rooms/:id/participants/:userId/remove',access('reports:review'),async(req:AdminRequest,res)=>{
+ const roomId=String(req.params.id),userId=String(req.params.userId);
+ if(!mongoose.Types.ObjectId.isValid(roomId)||!mongoose.Types.ObjectId.isValid(userId))return res.status(400).json({error:'Invalid room or participant'});
+ const room:any=await AdminLiveRoom.findOne({_id:roomId,status:'live'}).select('mediaProvider mediaRoomId').lean();
+ if(!room)return res.status(404).json({error:'Active live room not found'});
+ const participant:any=await AdminLiveParticipant.findOne({roomId:room._id,userId,status:'joined'});
+ if(!participant)return res.status(404).json({error:'Active viewer not found'});
+ if(room.mediaProvider==='livekit'&&room.mediaRoomId){
+  if(!liveKitConfigured())return res.status(503).json({error:'LiveKit is not configured; viewer cannot be removed from media'});
+  try{await removeLiveKitParticipant(room.mediaRoomId,userId);}catch(error){console.error('[ADMIN LIVEKIT PARTICIPANT REMOVE]',error);return res.status(502).json({error:'Could not remove participant from LiveKit. Retry after checking the media server.'});}
+ }
+ participant.status='left';participant.leftAt=new Date();await participant.save();
+ return res.json({ok:true,participantId:userId});
 });
 router.get('/live/reports',access('reports:view'),async(req,res)=>{
  const status=String(req.query.status||'pending');if(!['pending','reviewed','dismissed','all'].includes(status))return res.status(400).json({error:'Invalid live report status'});
