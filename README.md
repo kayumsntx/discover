@@ -49,3 +49,8 @@ Set `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` in the backend env
 ## Discover catalog
 
 Browse curated Apps, Websites and Tools, search and filter listings, bookmark favourites and leave reviews. Admin and authorized Staff manage catalog publishing. See [Discover catalog](docs/CATALOG.md).
+
+
+## Random discovery and matching
+
+Randoms supports optional gender, country and language filters, session-level exclusion of recently viewed profiles, and ranked match suggestions using shared country/language and profile verification signals. Backend matching respects profile visibility, follows, blocks, account eligibility and Guest profile-view limits. Match scores are heuristic suggestions, not compatibility or identity verification claims.
