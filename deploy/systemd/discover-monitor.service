@@ -1,0 +1,14 @@
+[Unit]
+Description=Check Discover API readiness and backup freshness
+
+[Service]
+Type=oneshot
+User=discover-backup
+Group=discover-backup
+EnvironmentFile=/etc/discover/backup.env
+ExecStart=/opt/discover/deploy/monitoring/discover-monitor.sh
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/var/backups/discover
