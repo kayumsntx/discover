@@ -371,16 +371,18 @@ async function accrueAgentCommissionForRecharge(recharge:any){
   if(!transaction)throw new Error('Agent commission ledger entry could not be recovered');
   if(transaction.status==='completed')return {accrued:true,duplicate:true,amount:Number(transaction.amount)};
  }
+ const commissionAmount=Number(transaction.amount);
+ if(!Number.isSafeInteger(commissionAmount)||commissionAmount<1)throw new Error('Stored Agent commission amount is invalid');
  const marker='commissionAppliedOps.'+idempotencyKey;
- const updated:any=await Agent.findOneAndUpdate({_id:agent._id,[marker]:{$ne:true}},{$inc:{commissionBalance:amount},$set:{[marker]:true}},{new:true}).select('commissionBalance').lean();
+ const updated:any=await Agent.findOneAndUpdate({_id:agent._id,[marker]:{$ne:true}},{$inc:{commissionBalance:commissionAmount},$set:{[marker]:true}},{new:true}).select('commissionBalance').lean();
  if(updated){
   const completed:any=await AgentCommissionTransaction.findOneAndUpdate({agentId:agent._id,idempotencyKey},{$set:{balanceAfter:Number(updated.commissionBalance||0),status:'completed'}},{new:true}).lean();
-  return {accrued:true,duplicate:false,amount,transactionId:String(completed?._id||transaction._id)};
+  return {accrued:true,duplicate:false,amount:commissionAmount,transactionId:String(completed?._id||transaction._id)};
  }
  const current:any=await Agent.findById(agent._id).select('commissionBalance commissionAppliedOps').lean();
  if(current?.commissionAppliedOps?.[idempotencyKey]===true){
   const completed:any=await AgentCommissionTransaction.findOneAndUpdate({agentId:agent._id,idempotencyKey},{$set:{balanceAfter:Number(current.commissionBalance||0),status:'completed'}},{new:true}).lean();
-  return {accrued:true,duplicate:true,amount:Number(completed?.amount||amount),transactionId:String(completed?._id||transaction._id)};
+  return {accrued:true,duplicate:true,amount:Number(completed?.amount||commissionAmount),transactionId:String(completed?._id||transaction._id)};
  }
  throw new Error('Agent commission could not be applied; retry the recharge approval');
 }
