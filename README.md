@@ -44,3 +44,8 @@ The Live module supports room creation, active-room discovery, viewer join/leave
 ## LiveKit self-hosted media
 
 Set `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` in the backend environment to enable actual LiveKit audio/video. See [Live streaming and LiveKit setup](docs/LIVE.md). Never commit the API secret. The frontend uses the official LiveKit browser SDK from jsDelivr.
+
+
+## Discover catalog
+
+Browse curated Apps, Websites and Tools, search and filter listings, bookmark favourites and leave reviews. Admin and authorized Staff manage catalog publishing. See [Discover catalog](docs/CATALOG.md).
