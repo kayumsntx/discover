@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import './admin.css';
 
-type AdminUser={id:string;email:string;phone:string;displayName:string;avatarUrl:string;isActive:boolean;coinBalance:number;createdAt:string|null};
+type AdminUser={id:string;email:string;phone:string;displayName:string;avatarUrl:string;isActive:boolean;coinBalance:number;diamondBalance:number;createdAt:string|null};
 type Staff={id:string;name:string;email:string;permissions:string[];isActive:boolean;createdAt?:string};
 type GuestAccount={id:string;displayName:string;isActive:boolean;expiresAt:string|null;createdAt:string|null;balance:number};
 type Permission='overview:view'|'users:view'|'users:ban'|'users:unban'|'users:delete'|'coins:adjust'|'verification:view'|'verification:review'|'reports:view'|'reports:review'|'gifts:view'|'gifts:manage'|'rewards:view'|'rewards:manage'|'support:view'|'support:reply'|'support:manage'|'agents:view'|'agents:manage'|'withdrawals:view'|'withdrawals:review'|'withdrawals:manage'|'platform:view'|'platform:manage'|'audit:view'|'analytics:view'|'ads:view'|'ads:manage';
@@ -126,6 +126,7 @@ export default function Admin(){
  const [banMinutes,setBanMinutes]=useState('1440');
  const [banReason,setBanReason]=useState('');
  const [coinId,setCoinId]=useState(''),[coinAmount,setCoinAmount]=useState(''),[coinReason,setCoinReason]=useState(''),[coinKey,setCoinKey]=useState(''),[coinBusy,setCoinBusy]=useState(false);
+ const [diamondId,setDiamondId]=useState(''),[diamondAmount,setDiamondAmount]=useState(''),[diamondReason,setDiamondReason]=useState(''),[diamondKey,setDiamondKey]=useState(''),[diamondBusy,setDiamondBusy]=useState(false);
  const [staff,setStaff]=useState<Staff[]>([]);
  const [staffModal,setStaffModal]=useState(false);
  const [editingStaff,setEditingStaff]=useState<Staff|null>(null);
@@ -309,6 +310,7 @@ export default function Admin(){
    window.setTimeout(()=>URL.revokeObjectURL(url),60000);
   }catch(e){setError(e instanceof Error?e.message:'Could not open verification photo');}
  }
+ async function adjustDiamonds(e:React.FormEvent){e.preventDefault();if(!diamondId||!diamondKey)return;setDiamondBusy(true);setError('');try{await request('/users/'+diamondId+'/diamonds',{method:'PATCH',body:JSON.stringify({amount:Number(diamondAmount),reason:diamondReason,idempotencyKey:diamondKey})});setDiamondId('');setDiamondAmount('');setDiamondReason('');setDiamondKey('');await load();}catch(e){setError(e instanceof Error?e.message:'Diamond adjustment failed');}finally{setDiamondBusy(false);}}
  async function adjustCoins(e:React.FormEvent){
   e.preventDefault();if(!coinId||!coinKey)return;
   setCoinBusy(true);setError('');
@@ -408,13 +410,13 @@ export default function Admin(){
 
    {section==='users'&&can('users:view')&&<section className="admin-panel">
     <div className="admin-user-tools"><input placeholder="Search name, email or phone" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&search()}/><button onClick={search}>Search</button></div>
-    <div className="admin-table-wrap"><table><thead><tr><th>User</th><th>Contact</th><th>Coins</th><th>Status</th><th>Action</th></tr></thead><tbody>
+    <div className="admin-table-wrap"><table><thead><tr><th>User</th><th>Contact</th><th>Coins</th><th>Diamonds</th><th>Status</th><th>Action</th></tr></thead><tbody>
      {users.map(u=><tr key={u.id}>
       <td><b>{u.displayName||'Unnamed user'}</b><small>{u.id}</small></td>
-      <td>{u.email||u.phone||'—'}</td><td><b>{u.coinBalance.toLocaleString()}</b></td>
+      <td>{u.email||u.phone||'—'}</td><td><b>{u.coinBalance.toLocaleString()}</b></td><td><b>{u.diamondBalance.toLocaleString()}</b></td>
       <td><i className={u.isActive?'status-on':'status-off'}/>{u.isActive?'Active':'Banned'}</td>
       <td>
-       {can('coins:adjust')&&<button className="admin-unban" onClick={()=>{setCoinId(u.id);setCoinAmount('');setCoinReason('');setCoinKey(crypto.randomUUID());}}>Adjust coins</button>}
+       {can('coins:adjust')&&<button className="admin-unban" onClick={()=>{setCoinId(u.id);setCoinAmount('');setCoinReason('');setCoinKey(crypto.randomUUID());}}>Adjust coins</button>}{' '}{can('diamonds:adjust')&&<button className="admin-unban" onClick={()=>{setDiamondId(u.id);setDiamondAmount('');setDiamondReason('');setDiamondKey(crypto.randomUUID());}}>Adjust Diamonds</button>}
        {' '}
        {u.isActive&&can('users:ban')&&<button className="admin-danger" onClick={()=>setBanId(u.id)}>Ban</button>}
        {!u.isActive&&can('users:unban')&&<button className="admin-unban" onClick={()=>unban(u.id)}>Unban</button>}
@@ -566,6 +568,7 @@ export default function Admin(){
     <div><button type="button" className="admin-cancel" disabled={deleteBusy} onClick={()=>{setDeleteUser(null);setDeleteConfirm('');}}>Cancel</button><button className="admin-danger" disabled={deleteBusy||deleteConfirm!=='DELETE'}>{deleteBusy?'Deleting…':'Delete permanently'}</button></div>
    </form></div>}
 
+   {diamondId&&<div className="admin-modal-backdrop"><form className="admin-modal" onSubmit={adjustDiamonds}><h2>Adjust Diamond balance</h2><p>Use a positive number to add Diamonds or a negative number to deduct them. Every adjustment is recorded in the Diamond ledger.</p><label>Amount (+/-)</label><input type="number" step="1" min="-1000000" max="1000000" required value={diamondAmount} onChange={e=>setDiamondAmount(e.target.value)}/><label>Reason</label><textarea required minLength={1} maxLength={500} value={diamondReason} onChange={e=>setDiamondReason(e.target.value)} placeholder="Explain this adjustment"/><div><button type="button" className="admin-cancel" onClick={()=>setDiamondId('')}>Cancel</button><button className="admin-unban" disabled={diamondBusy||!Number(diamondAmount)}>{diamondBusy?'Saving…':'Confirm adjustment'}</button></div></form></div>}
    {coinId&&<div className="admin-modal-backdrop"><form className="admin-modal" onSubmit={adjustCoins}>
     <h2>Adjust combined coin balance</h2><p>Use a positive number to add coins or a negative number to deduct coins.</p>
     <label>Amount (+/-)</label><input type="number" step="1" min="-1000000" max="1000000" required value={coinAmount} onChange={e=>setCoinAmount(e.target.value)}/>
