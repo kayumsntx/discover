@@ -114,7 +114,8 @@ export default function Admin(){
  const [liveRooms,setLiveRooms]=useState<LiveRoomAdmin[]>([]),[liveReports,setLiveReports]=useState<LiveReportAdmin[]>([]),[liveBusy,setLiveBusy]=useState(''),[liveSelectedRoom,setLiveSelectedRoom]=useState(''),[liveParticipants,setLiveParticipants]=useState<LiveParticipantAdmin[]>([]),[liveMediaAvailable,setLiveMediaAvailable]=useState(false);
  const [agents,setAgents]=useState<{id:string;userId:string;name:string;contact:string;status:string;code:string;commissionRate:number;referralCount:number;commissionBalance:number;applicationMessage:string;reviewNote:string}[]>([]),[agentBusy,setAgentBusy]=useState(''),[agentHistoryId,setAgentHistoryId]=useState(''),[agentHistory,setAgentHistory]=useState<{id:string;amount:number;balanceAfter:number;reason:string;source:string;referenceId:string;status:string;createdAt:string|null}[]>([]);
  const [paymentSettings,setPaymentSettings]=useState({manualBdtEnabled:false,coinsPerBdt:1,minimumBdt:50,maximumBdt:50000,methods:['bkash','nagad','bank'],instructions:''}),[rechargeRequests,setRechargeRequests]=useState<{id:string;userId:string;userName:string;contact:string;method:string;amountBdt:number;coinsCredited:number;senderAccount:string;transactionReference:string;status:string;reviewNote:string;createdAt:string|null}[]>([]),[paymentBusy,setPaymentBusy]=useState(false),[paymentActionBusy,setPaymentActionBusy]=useState('');
- const [catalogListings,setCatalogListings]=useState<{id:string;title:string;slug:string;description:string;category:string;targetUrl:string;imageUrl:string;tags:string[];active:boolean;sortOrder:number}[]>([]),[catalogDraft,setCatalogDraft]=useState({title:'',slug:'',description:'',category:'app',targetUrl:'',imageUrl:'',tags:'',sortOrder:0}),[catalogBusy,setCatalogBusy]=useState(false);\n const [ads,setAds]=useState<{id:string;title:string;body:string;imageUrl:string;targetUrl:string;placement:string;active:boolean;priority:number;impressions:number;clicks:number}[]>([]),[adDraft,setAdDraft]=useState({title:'',body:'',imageUrl:'',targetUrl:'',placement:'discover',priority:0}),[adsBusy,setAdsBusy]=useState(false);
+ const [catalogListings,setCatalogListings]=useState<{id:string;title:string;slug:string;description:string;category:string;targetUrl:string;imageUrl:string;tags:string[];active:boolean;sortOrder:number}[]>([]),[catalogDraft,setCatalogDraft]=useState({title:'',slug:'',description:'',category:'app',targetUrl:'',imageUrl:'',tags:'',sortOrder:0}),[catalogBusy,setCatalogBusy]=useState(false);
+ const [ads,setAds]=useState<{id:string;title:string;body:string;imageUrl:string;targetUrl:string;placement:string;active:boolean;priority:number;impressions:number;clicks:number}[]>([]),[adDraft,setAdDraft]=useState({title:'',body:'',imageUrl:'',targetUrl:'',placement:'discover',priority:0}),[adsBusy,setAdsBusy]=useState(false);
  const [analytics,setAnalytics]=useState({totalUsers:0,activeUsers:0,bannedUsers:0,totalCoinBalance:0,coinsCredited:0,coinsDebited:0,coinTransactions:0,pendingWithdrawals:0,paidWithdrawals:0,pendingSupportTickets:0,approvedAgents:0,pendingAgents:0,giftsSent:0,newUsers7d:0});
  const [auditLogs,setAuditLogs]=useState<{id:string;actorType:string;actorId:string;action:string;targetId:string;statusCode:number;details:Record<string,unknown>;createdAt:string|null}[]>([]);
  const [platformSettings,setPlatformSettings]=useState({discoverEnabled:true,randomsEnabled:true,chatEnabled:true,walletEnabled:true,liveEnabled:false,supportEnabled:true,maintenanceMode:false,maintenanceMessage:'Discover is temporarily under maintenance.'}),[platformBusy,setPlatformBusy]=useState(false);
@@ -230,7 +231,8 @@ export default function Admin(){
    if(can('platform:view')&&section==='platform'){const d=await request('/platform-settings');if(d.settings)setPlatformSettings(d.settings);}
    if(can('audit:view')&&section==='audit'){const d=await request('/audit-logs?limit=200');setAuditLogs(d.logs||[]);}
    if(can('analytics:view')&&section==='analytics'){const d=await request('/analytics');if(d.analytics)setAnalytics(d.analytics);}
-   if(can('ads:view')&&section==='ads'){const d=await request('/ads');setAds(d.ads||[]);}\n   if(can('catalog:view')&&section==='catalog'){const d=await request('/catalog');setCatalogListings(d.listings||[]);}
+   if(can('ads:view')&&section==='ads'){const d=await request('/ads');setAds(d.ads||[]);}
+   if(can('catalog:view')&&section==='catalog'){const d=await request('/catalog');setCatalogListings(d.listings||[]);}
    if(can('payments:view')&&section==='payments'){const [settings,requests]=await Promise.all([request('/payments/settings'),request('/payments/recharges?status=all')]);if(settings.settings)setPaymentSettings(settings.settings);setRechargeRequests(requests.requests||[]);}
    if(can('verification:view')&&section==='verification'){
     const d=await request('/verification/requests?status=pending');
@@ -426,7 +428,8 @@ export default function Admin(){
   ...(can('platform:view')?[{id:'platform' as const,label:'⚙ Platform Settings'}]:[]),
   ...(can('audit:view')?[{id:'audit' as const,label:'▤ Audit Logs'}]:[]),
   ...(can('analytics:view')?[{id:'analytics' as const,label:'▥ Analytics'}]:[]),
-  ...(can('ads:view')?[{id:'ads' as const,label:'▣ Ads Management'}]:[]),\n  ...(can('catalog:view')?[{id:'catalog' as const,label:'▤ Discover Catalog'}]:[]),
+  ...(can('ads:view')?[{id:'ads' as const,label:'▣ Ads Management'}]:[]),
+  ...(can('catalog:view')?[{id:'catalog' as const,label:'▤ Discover Catalog'}]:[]),
   ...(can('payments:view')?[{id:'payments' as const,label:'৳ Payment Management'}]:[])
  ];
 
