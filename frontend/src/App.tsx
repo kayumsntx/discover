@@ -115,7 +115,7 @@ export default function App(){
  async function acceptCall(){
   if(!callInfo||callInfo.status!=='incoming'||!chatSocket.current||chatSocket.current.readyState!==WebSocket.OPEN)return;
   setCallBusy(true);
-  try{await prepareCallMedia(callInfo.kind);chatSocket.current.send(JSON.stringify({type:'call:accept',callId:callInfo.id}));setCallInfo(v=>v?{...v,status:'active',message:'Connecting…'}:v);}
+  try{const stream=await prepareCallMedia(callInfo.kind);makePeerConnection(callInfo.id,stream);chatSocket.current.send(JSON.stringify({type:'call:accept',callId:callInfo.id}));setCallInfo(v=>v?{...v,status:'active',message:'Connecting…'}:v);}
   catch(e){setCallInfo(v=>v?{...v,message:e instanceof Error?e.message:'Could not access microphone or camera'}:v);}
   finally{setCallBusy(false);}
  }
