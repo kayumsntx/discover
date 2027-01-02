@@ -112,7 +112,7 @@
 @media(max-width:560px){.call-video{grid-template-columns:1fr}.call-video video{max-height:240px}}
 
 
-.live-panel{display:grid;gap:16px}
+.live-creator-studio,.live-upcoming-events{display:grid;gap:12px;padding:16px;border:1px solid var(--border,#ddd);border-radius:16px;background:var(--surface-soft,transparent)}.live-event-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.live-event-form input,.live-event-form select,.live-event-form textarea{width:100%;min-width:0;padding:10px;border:1px solid var(--border,#ddd);border-radius:10px;background:var(--surface,#fff);color:inherit;font:inherit}.live-event-form label{display:grid;gap:6px}.live-event-list{display:grid;gap:8px}.live-event-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid var(--border,#ddd);border-radius:12px;min-width:0}.live-event-card>div:first-child{display:grid;gap:4px;min-width:0}.live-event-card small{color:var(--muted,#777);overflow-wrap:anywhere}.live-event-card>div:last-child{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.live-event-status{font-size:.85rem;color:var(--muted,#777);white-space:nowrap}.live-studio-controls{display:flex;gap:8px;flex-wrap:wrap}.live-panel{display:grid;gap:16px}
 .live-create{display:flex;gap:10px;flex-wrap:wrap}
 .live-create input{flex:1;min-width:180px}
 .live-active{padding:16px;border:1px solid var(--border,#ddd);border-radius:16px;display:grid;gap:10px}
