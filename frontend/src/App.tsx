@@ -95,6 +95,7 @@ export default function App(){
   setLanguage(me.language||'English');
   setBio(me.bio||'');
   setGender(me.gender||'other');
+  setAudioCallRate(Number(me.audioCallRate??10));setVideoCallRate(Number(me.videoCallRate??25));
  },[me]);
  useEffect(()=>{if(!token||page!=='Discover'||!platformConfig.discoverEnabled)return;fetch(API+'/features/ads?placement=discover',{headers:{Authorization:'Bearer '+token}}).then(async r=>{const d=await r.json();if(r.ok){const ads=Array.isArray(d.ads)?d.ads:[];setAdCampaigns(ads);ads.forEach((ad:AdCampaign)=>fetch(API+'/features/ads/'+ad.id+'/impression',{method:'POST',headers}).catch(()=>undefined));}}).catch(()=>undefined);},[token,page,platformConfig.discoverEnabled]);
  useEffect(()=>{if(!token||page!=='Discover'||!guestCan('discover'))return;const timer=window.setTimeout(()=>loadProfiles(guestCan('search')?query:''),450);return()=>window.clearTimeout(timer);},[page,token,accountType,guestPermissions,query]);
