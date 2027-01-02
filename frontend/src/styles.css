@@ -110,3 +110,19 @@
 .call-summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;border-radius:12px;background:var(--surface,#f6f6f6);margin:10px 0}
 .call-summary span{color:var(--muted,#777);font-size:.9rem}
 @media(max-width:560px){.call-video{grid-template-columns:1fr}.call-video video{max-height:240px}}
+
+
+.live-panel{display:grid;gap:16px}
+.live-create{display:flex;gap:10px;flex-wrap:wrap}
+.live-create input{flex:1;min-width:180px}
+.live-active{padding:16px;border:1px solid var(--border,#ddd);border-radius:16px;display:grid;gap:10px}
+.live-media-placeholder{min-height:150px;border:1px dashed var(--border,#aaa);border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:20px;text-align:center;color:var(--muted,#777)}
+.live-media-placeholder svg{width:32px;height:32px}
+.live-media-placeholder small{max-width:480px}
+.live-room-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}
+.live-room-card{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--border,#ddd);border-radius:14px;min-width:0}
+.live-room-avatar{width:48px;height:48px;flex:none;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:var(--surface,#eee)}
+.live-room-avatar img{width:100%;height:100%;object-fit:cover}
+.live-room-card>div:nth-child(2){display:grid;gap:3px;min-width:0;flex:1}
+.live-room-card small{color:var(--muted,#777);overflow-wrap:anywhere}
+.live-room-actions{display:flex;flex-direction:column;gap:4px}
