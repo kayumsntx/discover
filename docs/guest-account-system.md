@@ -64,8 +64,8 @@ Usage counters are stored in MongoDB with expiry and are not reset by restarting
 
 ## AI / Virtual / Official account designation
 
-- Admin can designate an existing full account as `human`, `ai`, `virtual` or `official` through `PATCH /api/admin/users/:id/account-kind` with the `users:manage` permission. Non-human designations are visibly labelled in user cards and profiles.
-- This is a transparent account designation only. AI conversation providers, automated account activity and autonomous live hosting are not enabled by this metadata.
+- Admin can create disclosed AI, Virtual and Official accounts through `POST /api/admin/virtual-accounts`, or designate an existing full account as `human`, `ai`, `virtual` or `official` through `PATCH /api/admin/users/:id/account-kind`, using the `users:manage` permission. Non-human designations are visibly labelled in user cards and profiles.
+- Created accounts receive an inaccessible random password and a public disclosure label; no login credential is exposed. This is an account-management foundation only. AI conversation providers, automated account activity and autonomous live hosting are not enabled by this metadata.
 
 ## User session security
 
