@@ -27,6 +27,11 @@ const StaffSession=mongoose.models.DiscoverStaffSession||mongoose.model('Discove
   expiresAt:{type:Date,required:true,expires:0}
 },{timestamps:true,collection:'discoverstaffsessions'}));
 const DiscoverReport=mongoose.models.DiscoverReport||mongoose.model('DiscoverReport',new Schema({reporterId:{type:Schema.Types.ObjectId,required:true,index:true},targetUserId:{type:Schema.Types.ObjectId,required:true,index:true},reason:{type:String,required:true},details:{type:String,default:''},status:{type:String,enum:['open','reviewing','resolved','dismissed'],default:'open',index:true}},{timestamps:true,collection:'discoverreports'}));
+
+const GiftCatalogSchema=new Schema({id:{type:String,required:true,unique:true,match:/^[a-z0-9_-]{2,40}$/},name:{type:String,required:true,trim:true,maxlength:50},emoji:{type:String,required:true,trim:true,maxlength:12},coinCost:{type:Number,required:true,min:1,max:1000000},active:{type:Boolean,default:true},sortOrder:{type:Number,default:0}},{timestamps:true,collection:'discovergiftcatalog'});
+const GiftCatalog=mongoose.models.DiscoverGiftCatalog||mongoose.model('DiscoverGiftCatalog',GiftCatalogSchema);
+const DEFAULT_GIFTS=[{id:'rose',name:'Rose',emoji:'🌹',coinCost:5,sortOrder:1},{id:'heart',name:'Heart',emoji:'💖',coinCost:10,sortOrder:2},{id:'coffee',name:'Coffee',emoji:'☕',coinCost:20,sortOrder:3},{id:'crown',name:'Crown',emoji:'👑',coinCost:100,sortOrder:4},{id:'diamond',name:'Diamond',emoji:'💎',coinCost:500,sortOrder:5}];
+async function ensureGiftCatalog(){if(await GiftCatalog.countDocuments()===0){try{await GiftCatalog.insertMany(DEFAULT_GIFTS.map(g=>({...g,active:true})),{ordered:false});}catch{}}}
 const GuestSettingsSchema=new Schema({
   key:{type:String,default:'global',unique:true},
   guestEnabled:{type:Boolean,default:false},
@@ -79,7 +84,7 @@ const GUEST_LIMITS={
 
 const STAFF_PERMISSIONS=[
   'overview:view','users:view','users:ban','users:unban',
-  'users:delete','coins:adjust','verification:view','verification:review','reports:view','reports:review'
+  'users:delete','coins:adjust','verification:view','verification:review','reports:view','reports:review','gifts:view','gifts:manage'
 ];
 async function makeStaffPassword(password:string){
   const salt=randomBytes(16).toString('hex');
@@ -249,6 +254,23 @@ router.get('/users',access('users:view'),async(req,res)=>{
     userModel().countDocuments(filter)
   ]);
   res.json({users:users.map((u:any)=>({id:String(u._id),email:u.email||'',phone:u.phone||'',displayName:u.profile?.displayName||'',avatarUrl:u.profile?.avatarUrl||'',isActive:u.isActive!==false,coinBalance:Number(u.coinBalance||0),createdAt:u.createdAt||null})),total,page,pages:Math.max(1,Math.ceil(total/25))});
+});
+
+router.get('/gifts',access('gifts:view'),async(_req,res)=>{await ensureGiftCatalog();const gifts=await GiftCatalog.find({}).sort({sortOrder:1,name:1}).lean();return res.json({gifts:gifts.map((g:any)=>({id:g.id,name:g.name,emoji:g.emoji,coinCost:g.coinCost,active:g.active!==false,sortOrder:g.sortOrder||0}))});});
+router.put('/gifts',access('gifts:manage'),async(req,res)=>{
+ const items=Array.isArray(req.body.gifts)?req.body.gifts:[];
+ if(items.length<1||items.length>100)return res.status(400).json({error:'Provide between 1 and 100 gift items'});
+ const ids=new Set<string>();
+ for(const item of items){const id=String(item.id||'').trim().toLowerCase(),name=String(item.name||'').trim(),emoji=String(item.emoji||'').trim(),coinCost=Number(item.coinCost);
+  if(!/^[a-z0-9_-]{2,40}$/.test(id)||ids.has(id))return res.status(400).json({error:'Gift IDs must be unique and use 2–40 letters, numbers, _ or -'});
+  if(!name||name.length>50||!emoji||emoji.length>12||!Number.isInteger(coinCost)||coinCost<1||coinCost>1000000)return res.status(400).json({error:'Each gift needs a name, emoji and whole-number coin cost between 1 and 1,000,000'});
+  ids.add(id);
+ }
+ await ensureGiftCatalog();
+ await GiftCatalog.updateMany({},{$set:{active:false}});
+ await GiftCatalog.bulkWrite(items.map((item:any,index:number)=>({updateOne:{filter:{id:String(item.id).trim().toLowerCase()},update:{$set:{name:String(item.name).trim(),emoji:String(item.emoji).trim(),coinCost:Number(item.coinCost),active:item.active!==false,sortOrder:index}},upsert:true}})));
+ const gifts=await GiftCatalog.find({}).sort({sortOrder:1,name:1}).lean();
+ return res.json({ok:true,gifts:gifts.map((g:any)=>({id:g.id,name:g.name,emoji:g.emoji,coinCost:g.coinCost,active:g.active!==false,sortOrder:g.sortOrder||0}))});
 });
 router.get('/reports',access('reports:view'),async(req,res)=>{
   const status=String(req.query.status||'open');if(!['open','reviewing','resolved','dismissed','all'].includes(status))return res.status(400).json({error:'Invalid report status'});
