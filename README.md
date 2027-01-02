@@ -6,7 +6,7 @@ A discovery and communication platform for apps, websites, tools, communities an
 - Discover: browse apps, websites, tools and categories.
 - Randoms: random discovery and interest-based matching.
 - Chat: persistent private and group message history in MongoDB, authenticated real-time messaging, and audio/video call controls with WebRTC signalling; production TURN relay and call recovery are still required.
-- Wallet: rewards, coins and transaction history (planned).
+- Wallet: server-authoritative Coin and Diamond ledgers, Daily Rewards, manual BDT recharge review, Binance Pay USDT checkout and verified payment settlement. See [Binance Pay setup](docs/BINANCE-PAY.md).
 - Me: profile and settings.
 - Live: room lifecycle, viewer presence and Admin moderation are implemented; LiveKit room tokens, browser media connection, reconnect status and Admin viewer removal are implemented; self-hosted server configuration and end-to-end network testing remain required.
 - Agents: referral attribution and automatic BDT commission accrual on approved referred-user manual BDT recharges; commission payout is still manual. See [Agent program and commission settlement](docs/AGENTS.md).
@@ -46,7 +46,7 @@ The Live module supports room creation, active-room discovery, viewer join/leave
 Set `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` in the backend environment to enable actual LiveKit audio/video. See [Live streaming and LiveKit setup](docs/LIVE.md). Never commit the API secret. The frontend uses the official LiveKit browser SDK from jsDelivr.
 
 
-## Discover catalog
+## Binance Pay crypto recharge\n\nThe Wallet supports server-created Binance Pay USDT orders, signed API requests, verified webhook signatures, server-side order status checks and idempotent Coin credit. Merchant credentials and webhook configuration are required before enabling real payments. See [Binance Pay setup](docs/BINANCE-PAY.md).\n\n## Discover catalog
 
 Browse curated Apps, Websites and Tools, search and filter listings, bookmark favourites and leave reviews. Admin and authorized Staff manage catalog publishing. See [Discover catalog](docs/CATALOG.md).
 
