@@ -35,7 +35,8 @@ All Guest permissions default to disabled. Settings are checked by the backend, 
 - `POST /api/profile/avatar`: both profile-editing and image-upload permissions. Guest avatar URLs must refer to uploaded files.
 - Chat WebSocket: Chat permission at handshake and on every event; Guest session expiry and global access are rechecked; persistent per-minute and daily message limits apply.
 - `GET /api/wallet`: Guest access is denied so a Guest cannot read or spend a normal user's coin balance.
-- `GET /api/features/follows/:userId/status`, `POST /api/features/follows/:userId`, `DELETE /api/features/follows/:userId` and `GET /api/features/follows?type=followers|following`: follow relationships; Guests need the Follow permission and can follow normal accounts only.
+- `GET /api/features/follows/:userId/status`, `POST /api/features/follows/:userId`, `DELETE /api/features/follows/:userId` and `GET /api/features/follows?type=followers|following`: follow relationships; Guests need the Follow permission and can follow normal accounts only. A newly created follow sends one in-app notification to the followed account; duplicate follow requests do not create duplicate notifications.
+- `GET /api/features/notifications` and `PATCH /api/features/notifications/read`: authenticated notification inbox and mark-read support. Notifications are scoped to the signed-in user.
 - `GET /api/features/gifts`, `POST /api/features/gifts/send` and `GET /api/features/gifts/received`: virtual gift catalog, sending and received-gift history. Sending checks both Gifts and Coins permissions. Gift costs are debited from the sender's own wallet.
 - `GET /api/features/wallet`: returns a separate Guest wallet and Guest coin ledger when the Coins permission is enabled. It never reads the normal `coinBalance`.
 - `GET /api/admin/guest-users` and `POST /api/admin/guest-wallets/:id/coins`: Super Admin-only Guest account overview and idempotency-protected Guest coin credit/debit.
