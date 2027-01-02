@@ -31,6 +31,9 @@ const StaffSession=mongoose.models.DiscoverStaffSession||mongoose.model('Discove
 
 
 
+
+const AuditLogSchema=new Schema({actorType:{type:String,enum:['admin','staff'],required:true},actorId:{type:String,required:true},action:{type:String,required:true},targetId:{type:String,default:''},statusCode:{type:Number,required:true},details:{type:Schema.Types.Mixed,default:{}}},{timestamps:true,collection:'discoveradminauditlogs'});
+const AuditLog=mongoose.models.DiscoverAdminAuditLog||mongoose.model('DiscoverAdminAuditLog',AuditLogSchema);
 const PlatformSettingsSchema=new Schema({key:{type:String,default:'global',unique:true},discoverEnabled:{type:Boolean,default:true},randomsEnabled:{type:Boolean,default:true},chatEnabled:{type:Boolean,default:true},walletEnabled:{type:Boolean,default:true},liveEnabled:{type:Boolean,default:false},supportEnabled:{type:Boolean,default:true},maintenanceMode:{type:Boolean,default:false},maintenanceMessage:{type:String,default:'Discover is temporarily under maintenance.',maxlength:300}},{timestamps:true,collection:'discoverplatformsettings'});
 const PlatformSettings=mongoose.models.DiscoverPlatformSettings||mongoose.model('DiscoverPlatformSettings',PlatformSettingsSchema);
 export async function getPlatformSettings(){return PlatformSettings.findOneAndUpdate({key:'global'},{$setOnInsert:{key:'global'}},{new:true,upsert:true,setDefaultsOnInsert:true}).lean();}
@@ -107,7 +110,7 @@ const GUEST_LIMITS={
 
 const STAFF_PERMISSIONS=[
   'overview:view','users:view','users:ban','users:unban',
-  'users:delete','coins:adjust','verification:view','verification:review','reports:view','reports:review','gifts:view','gifts:manage','rewards:view','rewards:manage','support:view','support:reply','support:manage','agents:view','agents:manage','withdrawals:view','withdrawals:review','withdrawals:manage','platform:view','platform:manage'
+  'users:delete','coins:adjust','verification:view','verification:review','reports:view','reports:review','gifts:view','gifts:manage','rewards:view','rewards:manage','support:view','support:reply','support:manage','agents:view','agents:manage','withdrawals:view','withdrawals:review','withdrawals:manage','platform:view','platform:manage','audit:view'
 ];
 async function makeStaffPassword(password:string){
   const salt=randomBytes(16).toString('hex');
@@ -132,7 +135,7 @@ async function requireAdmin(req:AdminRequest,res:Response,next:NextFunction){
     if(!token)return res.status(401).json({error:'Admin sign in required'});
     const session=await AdminSession.findOne({tokenHash:hash(token),expiresAt:{$gt:new Date()}});
     if(!session)return res.status(401).json({error:'Admin session expired'});
-    req.adminAuthenticated=true;next();
+    req.adminAuthenticated=true;req.actorType='admin';req.actorId=String(session._id);next();
   }catch{return res.status(500).json({error:'Admin authentication failed'});}
 }
 
@@ -158,6 +161,8 @@ async function requirePermission(permission:string,req:AdminRequest,res:Response
   }catch{return res.status(500).json({error:'Authentication failed'});}
 }
 const access=(permission:string)=>(req:AdminRequest,res:Response,next:NextFunction)=>requirePermission(permission,req,res,next);
+router.use((req:AdminRequest,res,next)=>{if(req.method==='GET'||req.path.includes('/login'))return next();res.on('finish',()=>{if(!req.actorType||!req.actorId)return;const safeDetails:any={};for(const key of ['status','amount','action','commissionRate','reason'])if(req.body?.[key]!==undefined)safeDetails[key]=String(req.body[key]).slice(0,500);AuditLog.create({actorType:req.actorType,actorId:req.actorId,action:req.method+' '+req.path,targetId:String(req.params.id||''),statusCode:res.statusCode,details:safeDetails}).catch(()=>undefined);});next();});
+
 
 router.post('/staff/login',async(req,res)=>{
   try{
@@ -304,6 +309,8 @@ router.put('/gifts',access('gifts:manage'),async(req,res)=>{
 router.post('/agents/:id/commission',access('agents:manage'),async(req:AdminRequest,res)=>{const agent:any=await Agent.findById(req.params.id);if(!agent)return res.status(404).json({error:'Agent not found'});if(agent.status!=='approved')return res.status(409).json({error:'Only approved Agents can receive commission adjustments'});const amount=Number(req.body.amount),reason=String(req.body.reason||'').trim(),idempotencyKey=String(req.body.idempotencyKey||'');if(!Number.isInteger(amount)||amount===0||Math.abs(amount)>1000000)return res.status(400).json({error:'Enter a non-zero whole-number adjustment up to 1,000,000'});if(!reason||reason.length>500)return res.status(400).json({error:'A reason of 1–500 characters is required'});if(!/^[a-f0-9-]{16,80}$/i.test(idempotencyKey))return res.status(400).json({error:'A valid idempotency key is required'});let transaction:any;try{transaction=await AgentCommissionTransaction.create({agentId:agent._id,amount,balanceAfter:0,reason,idempotencyKey,actorId:req.actorId||'admin',status:'pending'});}catch(error:any){if(error?.code!==11000)throw error;transaction=await AgentCommissionTransaction.findOne({agentId:agent._id,idempotencyKey}).lean();if(!transaction)return res.status(409).json({error:'Commission adjustment is already being processed'});if(transaction.status==='completed')return res.json({ok:true,duplicate:true,transaction});}const marker='commissionAppliedOps.'+idempotencyKey;const condition:any={_id:agent._id,[marker]:{$ne:true}};if(amount<0)condition.commissionBalance={$gte:Math.abs(amount)};const updated:any=await Agent.findOneAndUpdate(condition,{$inc:{commissionBalance:amount},$set:{[marker]:true}},{new:true}).select('commissionBalance').lean();if(!updated){const current:any=await Agent.findById(agent._id).select('commissionBalance commissionAppliedOps').lean();if(current?.commissionAppliedOps?.[idempotencyKey]===true){const completed:any=await AgentCommissionTransaction.findOneAndUpdate({agentId:agent._id,idempotencyKey},{$set:{balanceAfter:Number(current.commissionBalance||0),status:'completed'}},{new:true}).lean();return res.json({ok:true,duplicate:true,transaction:completed});}await AgentCommissionTransaction.deleteOne({agentId:agent._id,idempotencyKey});return res.status(400).json({error:'Insufficient Agent commission balance'});}const completed:any=await AgentCommissionTransaction.findOneAndUpdate({agentId:agent._id,idempotencyKey},{$set:{balanceAfter:Number(updated.commissionBalance||0),status:'completed'}},{new:true}).lean();return res.status(201).json({ok:true,transaction:completed});});
 
 
+
+router.get('/audit-logs',access('audit:view'),async(req,res)=>{const limit=Math.max(1,Math.min(200,Number(req.query.limit)||100));const rows=await AuditLog.find({}).sort({createdAt:-1}).limit(limit).lean();return res.json({logs:rows.map((log:any)=>({id:String(log._id),actorType:log.actorType,actorId:log.actorId,action:log.action,targetId:log.targetId||'',statusCode:log.statusCode,details:log.details||{},createdAt:log.createdAt||null}))});});
 router.get('/platform-settings',access('platform:view'),async(_req,res)=>{const settings:any=await getPlatformSettings();return res.json({settings});});
 router.put('/platform-settings',access('platform:manage'),async(req,res)=>{const keys=['discoverEnabled','randomsEnabled','chatEnabled','walletEnabled','liveEnabled','supportEnabled','maintenanceMode'];const settings:any={};for(const key of keys)settings[key]=req.body[key]===true;const message=String(req.body.maintenanceMessage||'').trim();if(message.length>300)return res.status(400).json({error:'Maintenance message must be 300 characters or less'});settings.maintenanceMessage=message||'Discover is temporarily under maintenance.';await PlatformSettings.findOneAndUpdate({key:'global'},{$set:settings,$setOnInsert:{key:'global'}},{new:true,upsert:true,setDefaultsOnInsert:true});return res.json({ok:true,settings});});
 router.get('/withdrawal-settings',access('withdrawals:view'),async(_req,res)=>{const settings:any=await WithdrawalSettings.findOneAndUpdate({key:'global'},{$setOnInsert:{key:'global'}},{new:true,upsert:true,setDefaultsOnInsert:true}).lean();return res.json({settings});});
