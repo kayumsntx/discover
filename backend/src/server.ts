@@ -50,7 +50,9 @@ app.use('/api/uploads',express.static(uploadDir,{maxAge:'7d',immutable:true}));
 app.use(cors());
 app.use(express.json({limit:'1mb'}));
 app.use('/api/admin',adminRouter);
-const UserSchema=new Schema({email:{type:String,unique:true,sparse:true,lowercase:true,trim:true},phone:{type:String,unique:true,sparse:true,trim:true},passwordHash:{type:String,required:false},accountType:{type:String,enum:['user','guest','staff','admin'],default:'user',index:true},profile:{displayName:{type:String,default:''},avatarUrl:{type:String,default:''},gender:{type:String,enum:['male','female','other'],default:'other'},country:{type:String,default:''},language:{type:String,default:''},bio:{type:String,default:''},birthday:{type:Date,default:null},level:{type:String,default:'Lv1'},isComplete:{type:Boolean,default:false}},verification:{status:{type:String,enum:['unverified','pending','verified','rejected'],default:'unverified',index:true},ordinaryPhotoPath:{type:String,default:''},livePhotoPath:{type:String,default:''},submittedAt:{type:Date,default:null},reviewedAt:{type:Date,default:null},reviewedBy:{type:String,default:''},reviewNote:{type:String,default:''}},contactVerification:{emailVerified:{type:Boolean,default:false},phoneVerified:{type:Boolean,default:false},firstRewardClaimed:{type:Boolean,default:false}},referralCode:{type:String,unique:true,sparse:true,uppercase:true,trim:true,index:true},referredBy:{type:Schema.Types.ObjectId,default:null,index:true},referralCount:{type:Number,default:0,min:0},isActive:{type:Boolean,default:true},banUntil:{type:Date,default:null},banReason:{type:String,default:''},guestExpiresAt:{type:Date,default:null,index:true},coinBalance:{type:Number,default:0},coinAppliedOps:{type:Schema.Types.Mixed,default:{}}},{timestamps:true});
+const UserSchema=new Schema({email:{type:String,unique:true,sparse:true,lowercase:true,trim:true},phone:{type:String,unique:true,sparse:true,trim:true},passwordHash:{type:String,required:false},accountType:{type:String,enum:['user','guest','staff','admin'],default:'user',index:true},profile:{displayName:{type:String,default:''},avatarUrl:{type:String,default:''},gender:{type:String,enum:['male','female','other'],default:'other'},country:{type:String,default:''},language:{type:String,default:''},bio:{type:String,default:''},birthday:{type:Date,default:null},level:{type:String,default:'Lv1'},isComplete:{type:Boolean,default:false}},verification:{status:{type:String,enum:['unverified','pending','verified','rejected'],default:'unverified',index:true},ordinaryPhotoPath:{type:String,default:''},livePhotoPath:{type:String,default:''},submittedAt:{type:Date,default:null},reviewedAt:{type:Date,default:null},reviewedBy:{type:String,default:''},reviewNote:{type:String,default:''}},contactVerification:{emailVerified:{type:Boolean,default:false},phoneVerified:{type:Boolean,default:false},firstRewardClaimed:{type:Boolean,default:false}},referralCode:{type:String,unique:true,sparse:true,uppercase:true,trim:true,index:true},referredBy:{type:Schema.Types.ObjectId,default:null,index:true},referredByAgent:{type:Schema.Types.ObjectId,default:null,index:true},referralCount:{type:Number,default:0,min:0},isActive:{type:Boolean,default:true},banUntil:{type:Date,default:null},banReason:{type:String,default:''},guestExpiresAt:{type:Date,default:null,index:true},coinBalance:{type:Number,default:0},coinAppliedOps:{type:Schema.Types.Mixed,default:{}}},{timestamps:true});
+
+const Agent=mongoose.models.DiscoverAgent||mongoose.model('DiscoverAgent',new Schema({userId:{type:Schema.Types.ObjectId,required:true,unique:true,index:true},status:{type:String,default:'pending',index:true},code:{type:String,unique:true,sparse:true},commissionRate:{type:Number,default:10},referralCount:{type:Number,default:0},commissionBalance:{type:Number,default:0}},{timestamps:true,collection:'discoveragents',strict:false}));
 const SessionSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},tokenHash:{type:String,required:true,unique:true},expiresAt:{type:Date,required:true,expires:0}},{timestamps:true});
 const User=mongoose.model('User',UserSchema);
 const publicUserFilter=():any=>({$or:[{accountType:'user'},{accountType:{$exists:false}}]});
@@ -249,24 +251,26 @@ app.post('/api/auth/register',async(req,res)=>{
     if(referralAge(birthday)<18)return res.status(403).json({error:'You must be at least 18 years old to join Discover'});
     const exists=await User.findOne({$or:[...(email?[{email}]:[]),...(phone?[{phone}]:[])]}).select('_id');
     if(exists)return res.status(409).json({error:'Account already exists'});
-    let referrer:any=null;
+    let referrer:any=null,agentReferrer:any=null;
     if(referralCode){
       if(!/^[A-Z0-9]{8,16}$/.test(referralCode))return res.status(400).json({error:'Enter a valid referral code'});
       referrer=await User.findOne({referralCode,accountType:'user',isActive:true}).select('_id referralCode');
-      if(!referrer)return res.status(404).json({error:'Referral code was not found or is unavailable'});
+      if(!referrer)agentReferrer=await Agent.findOne({code:referralCode,status:'approved'}).select('_id code');
+      if(!referrer&&!agentReferrer)return res.status(404).json({error:'Referral code was not found or is unavailable'});
     }
     const rewardSettings:any=await getRewardSettings();
     const referralBonus=Math.max(0,Math.min(100000,Number(rewardSettings.referralSignupBonusCoins)||0));
     let ownReferralCode=newReferralCode();
     for(let attempt=0;attempt<3&&await User.exists({referralCode:ownReferralCode});attempt++)ownReferralCode=newReferralCode();
-    const user=await User.create({email:email||undefined,phone:phone||undefined,passwordHash:await hashPassword(password),accountType:'user',referralCode:ownReferralCode,referredBy:referrer?referrer._id:null,coinBalance:referrer?referralBonus:0,coinAppliedOps:referrer?{'referral_signup_bonus':true}:{},profile:{displayName,birthday,isComplete:false}});
+    const user=await User.create({email:email||undefined,phone:phone||undefined,passwordHash:await hashPassword(password),accountType:'user',referralCode:ownReferralCode,referredBy:referrer?referrer._id:null,referredByAgent:agentReferrer?agentReferrer._id:null,coinBalance:referrer?referralBonus:0,coinAppliedOps:referrer?{'referral_signup_bonus':true}:{},profile:{displayName,birthday,isComplete:false}});
+    if(agentReferrer)await Agent.updateOne({_id:agentReferrer._id},{$inc:{referralCount:1}});
     if(referrer){
       await CoinTransaction.create({userId:user._id,amount:referralBonus,balanceAfter:referralBonus,type:'referral_reward',reason:'Welcome referral reward',source:'referral',actorType:'system',actorId:'system',idempotencyKey:'referral_signup_bonus',status:'completed'});
       await User.updateOne({_id:referrer._id},{$inc:{referralCount:1}});
       await awardReferralCoins(referrer._id,'referral-'+String(user._id),'Referral signup reward',referralBonus);
     }
     const token=await issueSession(user._id);
-    return res.status(201).json({token,user:publicProfile(user),referral:{applied:!!referrer,bonusCoins:referrer?referralBonus:0}});
+    return res.status(201).json({token,user:publicProfile(user),referral:{applied:!!referrer,agentApplied:!!agentReferrer,bonusCoins:referrer?referralBonus:0}});
   }catch(error:any){
     if(error?.code===11000)return res.status(409).json({error:'Account or referral code already exists'});
     console.error('[REGISTER ERROR]',error);
