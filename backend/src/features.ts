@@ -1,7 +1,7 @@
 import {Router,Request,Response,NextFunction} from 'express';
 import mongoose,{Schema,Types} from 'mongoose';
-import {createHmac} from 'node:crypto';
 import {getGiftSettings,getGuestSettings,getPlatformSettings} from './admin.js';
+import {liveKitConfigured,liveKitToken,terminateLiveKitRoom} from './livekit.js';
 
 type AuthRequest=Request&{userId?:Types.ObjectId;accountType?:string};
 type Middleware=(req:any,res:Response,next:NextFunction)=>unknown;
@@ -85,25 +85,6 @@ const LiveReportSchema=new Schema({
 const LiveReport=mongoose.models.DiscoverLiveReport||mongoose.model('DiscoverLiveReport',LiveReportSchema);
 
 function validId(value:string){return Types.ObjectId.isValid(value);}
-export function liveKitConfigured(){return !!(process.env.LIVEKIT_URL&&process.env.LIVEKIT_API_KEY&&process.env.LIVEKIT_API_SECRET);}
-function liveKitToken(identity:string,room:string,canPublish:boolean,ttlSeconds=600){
- const now=Math.floor(Date.now()/1000);
- const header=Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url');
- const payload=Buffer.from(JSON.stringify({iss:process.env.LIVEKIT_API_KEY,sub:identity,nbf:now-5,iat:now,exp:now+ttlSeconds,video:{roomJoin:true,room,canPublish,canSubscribe:true,canPublishData:canPublish}})).toString('base64url');
- const body=header+'.'+payload;
- const signature=createHmac('sha256',String(process.env.LIVEKIT_API_SECRET)).update(body).digest('base64url');
- return body+'.'+signature;
-}
-export async function terminateLiveKitRoom(room:string){
- if(!liveKitConfigured())return;
- const now=Math.floor(Date.now()/1000),apiKey=String(process.env.LIVEKIT_API_KEY),secret=String(process.env.LIVEKIT_API_SECRET);
- const header=Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url');
- const payload=Buffer.from(JSON.stringify({iss:apiKey,sub:'discover-admin',nbf:now-5,iat:now,exp:now+60,video:{roomAdmin:true,room}})).toString('base64url');
- const body=header+'.'+payload,token=body+'.'+createHmac('sha256',secret).update(body).digest('base64url');
- const base=String(process.env.LIVEKIT_URL).replace(/^ws/i,'http').replace(/\/$/,'');
- const response=await fetch(base+'/twirp/livekit.RoomService/DeleteRoom',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({room})});
- if(!response.ok&&response.status!==404)throw new Error('LiveKit room termination failed: '+response.status);
-}
 export default function createFeatureRouter(auth:Middleware,guestPermission:(key:string)=>Middleware){
  const router=Router();
  router.get('/follows/:userId/status',auth,async(req:AuthRequest,res)=>{
@@ -339,8 +320,11 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
  });
  router.post('/live/rooms/:id/end',auth,guestPermission('liveHosting'),async(req:AuthRequest,res)=>{
   const roomId=String(req.params.id||'');if(!validId(roomId))return res.status(400).json({error:'Invalid live room'});
+  const activeRoom:any=await LiveRoom.findOne({_id:roomId,hostId:req.userId,status:'live'}).select('mediaProvider mediaRoomId');
+  if(!activeRoom)return res.status(404).json({error:'Active room not found or you are not the host'});
+  if(activeRoom.mediaProvider==='livekit'&&activeRoom.mediaRoomId){try{await terminateLiveKitRoom(activeRoom.mediaRoomId);}catch(error){console.error('[LIVEKIT ROOM TERMINATION]',error);return res.status(502).json({error:'Could not terminate the LiveKit media room. Retry after checking the media server.'});}}
   const room:any=await LiveRoom.findOneAndUpdate({_id:roomId,hostId:req.userId,status:'live'},{$set:{status:'ended',endedAt:new Date(),endedBy:String(req.userId)}},{new:true});
-  if(!room)return res.status(404).json({error:'Active room not found or you are not the host'});
+  if(!room)return res.status(409).json({error:'Live room changed before it could be ended'});
   await Promise.all([User.updateOne({_id:req.userId},{$set:{'profile.isLive':false}}),LiveParticipant.updateMany({roomId:room._id,status:'joined'},{$set:{status:'left',leftAt:new Date()}})]);
   if(room.mediaProvider==='livekit'&&room.mediaRoomId){try{await terminateLiveKitRoom(room.mediaRoomId);}catch(error){console.error('[LIVEKIT ROOM TERMINATION]',error);return res.status(502).json({error:'Room ended in Discover, but LiveKit media termination failed. Contact support.'});}}
   return res.json({ok:true,roomId:String(room._id)});
