@@ -4,6 +4,8 @@ import enLocale from 'i18n-iso-countries/langs/en.json';
 import {Compass,Shuffle,MessageCircle,Wallet,User,Search,Sun,Moon,Phone,Video,ArrowLeft,LogOut,Radio,Camera,LifeBuoy,Bookmark,Star,ExternalLink} from 'lucide-react';
 type Profile={matchScore?:number;matchReasons?:string[];id:string;accountKind?:'human'|'ai'|'virtual'|'official';userId?:string;referralCode?:string;referralCount?:number;audioCallRate?:number;videoCallRate?:number;verified?:boolean;verificationStatus?:'unverified'|'pending'|'verified'|'rejected';displayName:string;avatarUrl:string;gender:'male'|'female'|'other';country:string;language:string;bio:string;level:string;isOnline:boolean;isLive:boolean};
 type ChatMessage={id:string;from:string;to:string;text:string;sentAt:number;seenAt:number|null};
+type ChatGroup={id:string;name:string;ownerId:string;memberIds:string[];members:{id:string;publicId:string;displayName:string;avatarUrl:string;verified:boolean}[];lastMessage?:{text:string;senderId:string;createdAt:string}|null;lastMessageAt:string};
+type GroupChatMessage={id:string;groupId:string;senderId:string;text:string;createdAt:string};
 type LiveRoom={id:string;hostId:string;hostName:string;hostAvatar?:string;title:string;category:string;viewerCount:number;startedAt:string|null;mediaAvailable:boolean;mediaProvider?:string};
 type CoinTransaction={_id:string;amount:number;balanceAfter:number;type?:string;reason?:string;description?:string;source?:string;createdAt:string};
 type ProfileVisit={id:string;displayName:string;avatarUrl:string;lastViewedAt:string};
@@ -59,6 +61,7 @@ export default function App(){
  const [randomGender,setRandomGender]=useState(''),[randomCountry,setRandomCountry]=useState(''),[randomLanguage,setRandomLanguage]=useState(''),[randomSeen,setRandomSeen]=useState<string[]>([]),[randomBusy,setRandomBusy]=useState(false),[randomMatches,setRandomMatches]=useState<Profile[]>([]),[randomMatchesBusy,setRandomMatchesBusy]=useState(false);
  const [name,setName]=useState(''),[birthday,setBirthday]=useState(''),[phone,setPhone]=useState(''),[referralCode,setReferralCode]=useState(()=>new URLSearchParams(location.search).get('ref')||''),[country,setCountry]=useState(''),[language,setLanguage]=useState('English'),[bio,setBio]=useState(''),[gender,setGender]=useState('other'),[avatarFile,setAvatarFile]=useState<File|null>(null),[avatarPreview,setAvatarPreview]=useState(''),[selected,setSelected]=useState<Profile|null>(null),[chat,setChat]=useState<Profile|null>(null),[live,setLive]=useState<Profile|null>(null);
  const [chatMessages,setChatMessages]=useState<ChatMessage[]>([]);
+ const [chatGroups,setChatGroups]=useState<ChatGroup[]>([]),[activeGroup,setActiveGroup]=useState<ChatGroup|null>(null),[groupMessages,setGroupMessages]=useState<GroupChatMessage[]>([]),[groupName,setGroupName]=useState(''),[groupMemberIds,setGroupMemberIds]=useState(''),[groupDraft,setGroupDraft]=useState(''),[groupBusy,setGroupBusy]=useState(false),[groupNotice,setGroupNotice]=useState('');
  const [liveRooms,setLiveRooms]=useState<LiveRoom[]>([]),[liveRoom,setLiveRoom]=useState<LiveRoom|null>(null),[liveRoomTitle,setLiveRoomTitle]=useState(''),[liveRoomCategory,setLiveRoomCategory]=useState('General'),[liveBusy,setLiveBusy]=useState(false),[liveNotice,setLiveNotice]=useState('');
  const [liveMediaStatus,setLiveMediaStatus]=useState('Media is not connected.'),liveLocalVideoRef=useRef<HTMLVideoElement|null>(null),liveRemoteContainerRef=useRef<HTMLDivElement|null>(null),liveKitRoomRef=useRef<any>(null);
  const [chatDraft,setChatDraft]=useState('');
@@ -272,6 +275,14 @@ export default function App(){
       return [...others,...(Array.isArray(data.messages)?data.messages:[])]
        .sort((a,b)=>a.sentAt-b.sentAt);
      });
+    }else if(data.type==='group:history'){
+     if(data.groupId===activeGroup?.id)setGroupMessages(Array.isArray(data.messages)?data.messages:[]);
+    }else if(data.type==='group:message'&&data.message){
+     setGroupMessages(old=>old.some(m=>m.id===data.message.id)?old:[...old,data.message].sort((x,y)=>new Date(x.createdAt).getTime()-new Date(y.createdAt).getTime()));
+     setChatGroups(old=>old.map(g=>g.id===data.message.groupId?{...g,lastMessage:{text:data.message.text,senderId:data.message.senderId,createdAt:data.message.createdAt},lastMessageAt:data.message.createdAt}:g).sort((x,y)=>new Date(y.lastMessageAt).getTime()-new Date(x.lastMessageAt).getTime()));
+    }else if(data.type==='group:updated'&&data.group){
+     setChatGroups(old=>[data.group,...old.filter(g=>g.id!==data.group.id)]);
+     if(activeGroup?.id===data.group.id)setActiveGroup(data.group);
     }else if(data.type==='seen'){
      setChatMessages(old=>old.map(m=>
       m.id===data.messageId?{...m,seenAt:data.seenAt}:m
@@ -319,6 +330,14 @@ export default function App(){
   };
  },[token,accountType,guestPermissions]);
 
+ useEffect(()=>{
+  if(token&&page==='Chat'&&accountType!=='guest')void loadChatGroups();
+ },[token,page,accountType]);
+ useEffect(()=>{
+  if(page==='Chat'&&activeGroup&&chatConnected&&chatSocket.current?.readyState===WebSocket.OPEN){
+   chatSocket.current.send(JSON.stringify({type:'group:open',groupId:activeGroup.id}));
+  }
+ },[page,activeGroup,chatConnected]);
  useEffect(()=>{
   if(page==='Chat'&&chat&&chatConnected&&chatSocket.current?.readyState===WebSocket.OPEN){
    chatSocket.current.send(JSON.stringify({type:'open',peerId:chat.id}));
@@ -384,6 +403,24 @@ export default function App(){
  async function toggleBlock(){if(!selected||featureBusy)return;if(!isBlocked&&!window.confirm("Block this user?"))return;setFeatureBusy(true);try{const r=await fetch(API+"/features/blocks/"+selected.id,{method:isBlocked?"DELETE":"POST",headers});const d=await r.json();if(!r.ok)throw new Error(d.error||"Block update failed");setIsBlocked(!isBlocked);setFeatureMessage(isBlocked?"User unblocked.":"User blocked.");}catch(e){setFeatureMessage(e instanceof Error?e.message:"Block update failed");}finally{setFeatureBusy(false);}}
  async function reportSelected(){if(!selected||featureBusy)return;const details=window.prompt("Describe the issue (optional):","");if(details===null)return;const reason=window.prompt("Reason: spam, harassment, hate, nudity, impersonation, scam, underage, or other","other")||"other";setFeatureBusy(true);try{const r=await fetch(API+"/features/reports",{method:"POST",headers,body:JSON.stringify({userId:selected.id,reason,details})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Report failed");setFeatureMessage("Report submitted for Admin review.");}catch(e){setFeatureMessage(e instanceof Error?e.message:"Report failed");}finally{setFeatureBusy(false);}}
  async function sendGift(giftId:string){if(!selected||featureBusy)return;setFeatureBusy(true);setFeatureMessage('');try{const r=await fetch(API+'/features/gifts/send',{method:'POST',headers,body:JSON.stringify({recipientId:selected.id,giftId,quantity:giftQuantity,idempotencyKey:crypto.randomUUID()})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not send gift');setFeatureMessage('Gift sent successfully.');if(guestCan('coins'))await loadWallet();}catch(e){setFeatureMessage(e instanceof Error?e.message:'Could not send gift');}finally{setFeatureBusy(false);}}
+ async function loadChatGroups(){
+  if(!token||accountType==='guest')return;
+  try{const r=await fetch(API+'/chat/groups',{headers:{Authorization:'Bearer '+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not load groups');setChatGroups(d.groups||[]);}
+  catch(e){setGroupNotice(e instanceof Error?e.message:'Could not load groups');}
+ }
+ async function createChatGroup(e:React.FormEvent){
+  e.preventDefault();if(groupBusy)return;setGroupBusy(true);setGroupNotice('');
+  try{const memberIds=groupMemberIds.split(/[\\s,;]+/).map(v=>v.trim()).filter(Boolean);const r=await fetch(API+'/chat/groups',{method:'POST',headers,body:JSON.stringify({name:groupName,memberIds})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not create group');setChatGroups(old=>[d.group,...old.filter(g=>g.id!==d.group.id)]);setGroupName('');setGroupMemberIds('');setGroupNotice('Group created.');}
+  catch(e){setGroupNotice(e instanceof Error?e.message:'Could not create group');}finally{setGroupBusy(false);}
+ }
+ function openGroup(group:ChatGroup){
+  setActiveGroup(group);setGroupMessages([]);setChat(null);setChatError('');setPage('Chat');
+  if(chatSocket.current?.readyState===WebSocket.OPEN)chatSocket.current.send(JSON.stringify({type:'group:open',groupId:group.id}));
+ }
+ function sendGroupMessage(e:React.FormEvent){
+  e.preventDefault();const text=groupDraft.trim();if(!text||!activeGroup||chatSocket.current?.readyState!==WebSocket.OPEN)return;
+  chatSocket.current.send(JSON.stringify({type:'group:send',groupId:activeGroup.id,text}));setGroupDraft('');
+ }
  function sendChat(e:React.FormEvent){
   e.preventDefault();
   const text=chatDraft.trim();
@@ -503,7 +540,25 @@ export default function App(){
  {token&&page==='Discover'&&!selected&&guestCan('discover')&&<><section className="hero"><div><span className="pill">✦ Meet people around the world</span><h2>Discover your<br/><em>next connection.</em></h2><p>Find people, start conversations and join live rooms.</p></div></section><div className="ad-campaign-list">{adCampaigns.map(ad=><a className="ad-campaign" key={ad.id} href={ad.targetUrl} target="_blank" rel="noopener noreferrer" onClick={()=>fetch(API+'/features/ads/'+ad.id+'/click',{method:'POST',headers}).catch(()=>undefined)}>{ad.imageUrl&&<img src={ad.imageUrl} alt=""/>}<div><small>SPONSORED</small><b>{ad.title}</b>{ad.body&&<p>{ad.body}</p>}</div></a>)}</div>{guestCan('search')&&<div className="search"><Search size={18}/><input placeholder="Search people, countries or languages..." value={query} onChange={e=>setQuery(e.target.value)}/></div>}<div className="sectionhead"><div><p className="eyebrow">COMMUNITY</p><h2>Discover people</h2></div><span className="muted">{filtered.length} profiles</span></div><div className="people-grid">{filtered.map(profileCard)}</div>{!filtered.length&&<p className="muted">No profiles found yet. Complete your profile to appear here.</p>}</>}
  {token&&selected&&<div className="profile-view"><button className="back" onClick={()=>setSelected(null)}><ArrowLeft size={16}/> Back</button><div className="profile-cover">{selected.avatarUrl?<img src={selected.avatarUrl} alt={selected.displayName}/>:genderAvatar(selected.gender)}<div className="profile-overlay"><h2>{selected.displayName} {selected.accountKind&&selected.accountKind!=='human'&&<span className="verified-badge">{selected.accountKind==='ai'?'AI account':selected.accountKind==='virtual'?'Virtual account':'Official account'}</span>} {selected.verified&&<span className="verified-badge">✓ Verified</span>}</h2><p>{countryLabel(selected.country)} · {selected.level}</p>{selected.userId&&<p>Discover ID: <b>{selected.userId}</b> <button type="button" className="text-button" onClick={()=>navigator.clipboard.writeText(selected.userId||'')}>Copy ID</button></p>}</div></div><div className="profile-actions">{guestCan('follow')&&<button className="secondary" onClick={toggleFollow} disabled={featureBusy}>{isFollowing?'Following · Unfollow':'Follow'} · {followerCount}</button>}{guestCan('chat')&&!isBlocked&&<button className="primary" onClick={()=>openChat(selected)}><MessageCircle size={16}/> Message</button>}<button className="secondary" onClick={toggleBlock} disabled={featureBusy}>{isBlocked?"Unblock user":"Block user"}</button><button className="secondary" onClick={reportSelected} disabled={featureBusy}>Report user</button>{guestCan('audioCalls')&&<button className="secondary" disabled title="Calling service is not implemented yet"><Phone size={16}/> Audio · {selected.audioCallRate??10} coins/min</button>}{guestCan('videoCalls')&&<button className="secondary" disabled title="Calling service is not implemented yet"><Video size={16}/> Video · {selected.videoCallRate??25} coins/min</button>}{selected.isLive&&guestCan('liveViewing')&&<button className="live-button" onClick={()=>setLive(selected)}><Video size={16}/> Join Live</button>}</div>{guestCan('gifts')&&guestCan('coins')&&<div className="profile-info"><h3>Send a virtual gift</h3><p>Choose a gift and quantity. The coin cost is shown before sending.</p><label>Quantity</label><select value={giftQuantity} onChange={e=>setGiftQuantity(Number(e.target.value))}>{[1,2,3,5,10,20].map(n=><option key={n} value={n}>{n}</option>)}</select><div className="profile-actions">{giftCatalog.map(g=><button className="secondary" key={g.id} disabled={featureBusy} onClick={()=>sendGift(g.id)}>{g.emoji} {g.name} · {(g.coinCost*giftQuantity).toLocaleString()} coins</button>)}</div></div>}{featureMessage&&<p className="form-error">{featureMessage}</p>}<div className="profile-info"><p>{selected.bio||'No bio yet.'}</p><div className="info-row"><span>Language</span><b>{selected.language}</b></div><div className="info-row"><span>Country</span><b>{countryLabel(selected.country)}</b></div></div></div>}
  {token&&page==='Randoms'&&platformConfig.randomsEnabled&&guestCan('randoms')&&<div className="profile-form random-match"><div className="eyebrow">RANDOM DISCOVERY</div><h2>Find someone new</h2><p>Choose optional filters. Discover will select a random eligible profile and avoid showing the same profile again during this session.</p>{guestCan('profileViewing')?<><label>Gender</label><select value={randomGender} onChange={e=>{setRandomGender(e.target.value);setRandomSeen([]);}}><option value="">Any gender</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select><label>Country</label><select value={randomCountry} onChange={e=>{setRandomCountry(e.target.value);setRandomSeen([]);}}><option value="">Any country</option>{COUNTRY_OPTIONS.map(c=><option key={c.code} value={c.code}>{c.name}</option>)}</select><label>Language</label><input maxLength={40} placeholder="Any language" value={randomLanguage} onChange={e=>{setRandomLanguage(e.target.value);setRandomSeen([]);}}/><div className="random-actions"><button className="primary" onClick={findRandomProfile} disabled={randomBusy}>{randomBusy?'Finding someone…':'Random profile'}</button><button className="secondary" onClick={loadRandomMatches} disabled={randomMatchesBusy}>{randomMatchesBusy?'Finding matches…':'Find matches'}</button></div><p className="muted">{randomSeen.length} profiles viewed in this session.</p>{randomMatches.length>0&&<section className="random-results"><h3>Suggested matches</h3><div className="random-match-grid">{randomMatches.map(p=><button className="random-match-card" key={p.id} onClick={()=>viewProfile(p)}><div className="random-match-avatar">{p.avatarUrl?<img src={p.avatarUrl} alt=""/>:genderAvatar(p.gender)}</div><div><b>{p.displayName}</b><small>{countryLabel(p.country)} · {p.language||'Language not set'}</small><span>{p.matchScore}% match</span>{!!p.matchReasons?.length&&<small>{p.matchReasons.join(' · ')}</small>}</div></button>)}</div></section>}</>:<p className="muted">Profile viewing is disabled for Guest accounts.</p>}{error&&<p className="form-error">{error}</p>}</div>}
- {token&&page==='Chat'&&platformConfig.chatEnabled&&guestCan('chat')&&!chat&&<div className="chat-inbox">
+ {token&&page==='Chat'&&platformConfig.chatEnabled&&guestCan('chat')&&!chat&&!activeGroup&&<div className="chat-inbox">
+ {accountType!=='guest'&&<section className="group-create">
+  <div className="sectionhead"><div><p className="eyebrow">GROUP CHAT</p><h2>Create a group</h2></div><span className="muted">Up to 50 members</span></div>
+  <form onSubmit={createChatGroup}>
+   <input required minLength={3} maxLength={80} placeholder="Group name" value={groupName} onChange={e=>setGroupName(e.target.value)}/>
+   <input placeholder="Invite Discover User IDs (DC…); separate with commas" value={groupMemberIds} onChange={e=>setGroupMemberIds(e.target.value)}/>
+   <small className="muted">Use each member’s public Discover User ID. You are added automatically.</small>
+   <button className="primary" disabled={groupBusy||!groupName.trim()}>{groupBusy?'Creating…':'Create group'}</button>
+  </form>
+  {groupNotice&&<p className="muted">{groupNotice}</p>}
+  <div className="sectionhead"><div><p className="eyebrow">YOUR GROUPS</p><h2>Group conversations</h2></div><span className="muted">{chatGroups.length} groups</span></div>
+  {chatGroups.map(group=><button className="chat-list" key={group.id} onClick={()=>openGroup(group)}>
+   <span className="group-avatar">{group.name.slice(0,1).toUpperCase()}</span>
+   <div><b>{group.name}</b><small>{group.lastMessage?.text||group.members.length+' members'}</small></div>
+   <span>Open group</span>
+  </button>)}
+  {!chatGroups.length&&<p className="muted">No group conversations yet.</p>}
+ </section>}
+ <div className="sectionhead">
  <div className="sectionhead">
   <div><p className="eyebrow">PRIVATE MESSAGES</p><h2>Your conversations</h2></div>
   <span className="muted">{chatPeers.length} chats</span>
@@ -516,6 +571,15 @@ export default function App(){
  {!chatPeers.length&&<div className="empty"><MessageCircle/><h2>No conversations yet</h2><p>Open a profile in Discover and tap Message to start chatting.</p></div>}
  </div>}
 
+ {token&&page==='Chat'&&guestCan('chat')&&activeGroup&&!chat&&<div className="chatbox">
+  <div className="chathead"><button className="back" onClick={()=>setActiveGroup(null)}><ArrowLeft size={16}/></button><div><b>{activeGroup.name}</b><small>{activeGroup.members.length} members · {chatConnected?'Connected':'Connecting…'}</small></div><button className="text-button" onClick={()=>setActiveGroup(null)}>Back</button></div>
+  <div className="messages">
+   {groupMessages.map(m=><div className={'bubble '+(m.senderId===me?.id?'outgoing':'incoming')} key={m.id}><div>{m.text}</div><small>{activeGroup.members.find(member=>member.id===m.senderId)?.displayName||'Member'} · {new Date(m.createdAt).toLocaleString([], {hour:'2-digit',minute:'2-digit'})}</small></div>)}
+   {!groupMessages.length&&<p className="muted">No group messages yet. Start the conversation.</p>}
+  </div>
+  <form className="composer" onSubmit={sendGroupMessage}><input maxLength={2000} value={groupDraft} onChange={e=>setGroupDraft(e.target.value)} placeholder="Write a group message…" disabled={!chatConnected}/><button className="primary" disabled={!chatConnected||!groupDraft.trim()}>Send</button></form>
+  {chatError&&<p className="form-error">{chatError}</p>}
+ </div>}
  {token&&page==='Chat'&&guestCan('chat')&&chat&&<div className="chatbox">
   <div className="chathead">
    <button className="back" onClick={()=>setChat(null)}><ArrowLeft size={16}/></button>
