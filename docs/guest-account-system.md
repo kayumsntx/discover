@@ -51,6 +51,12 @@ All Guest permissions default to disabled. Settings are checked by the backend, 
 
 Usage counters are stored in MongoDB with expiry and are not reset by restarting the backend. Daily counters use UTC day boundaries.
 
+## Platform module controls
+
+- Admin can enable/disable Discover, Randoms, Chat, Wallet, Live and Customer Support, and can enable global maintenance mode with a custom message.
+- `GET /api/platform/config` provides the public client configuration; `GET /api/admin/platform-settings` and `PUT /api/admin/platform-settings` are permission-controlled Admin endpoints. Staff permissions are `platform:view` and `platform:manage`.
+- Authenticated APIs enforce disabled modules server-side. Chat WebSocket authentication also checks Chat and maintenance settings. Admin Panel remains available during maintenance mode.
+
 ## Coin withdrawal
 
 - Admin controls withdrawals through `GET /api/admin/withdrawal-settings`, `PUT /api/admin/withdrawal-settings`, `GET /api/admin/withdrawals` and `PATCH /api/admin/withdrawals/:id`.
