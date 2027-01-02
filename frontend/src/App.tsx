@@ -78,7 +78,49 @@ export default function App(){
  const [giftCatalog,setGiftCatalog]=useState<{id:string;name:string;coinCost:number;emoji:string}[]>([]);
  const [adCampaigns,setAdCampaigns]=useState<AdCampaign[]>([]);
  const [giftQuantity,setGiftQuantity]=useState(1),[featureBusy,setFeatureBusy]=useState(false),[featureMessage,setFeatureMessage]=useState('');
+ const [callInfo,setCallInfo]=useState<{id:string;peerId:string;kind:'audio'|'video';status:'incoming'|'ringing'|'active'|'finished';rate:number;message?:string;chargedCoins?:number;billedMinutes?:number}|null>(null);
+ const [callBusy,setCallBusy]=useState(false);
+ const peerConnection=useRef<RTCPeerConnection|null>(null);
+ const localMedia=useRef<MediaStream|null>(null);
+ const localVideo=useRef<HTMLVideoElement|null>(null);
+ const remoteVideo=useRef<HTMLVideoElement|null>(null);
  const chatSocket=useRef<WebSocket|null>(null);
+ function stopCallMedia(){peerConnection.current?.close();peerConnection.current=null;localMedia.current?.getTracks().forEach(track=>track.stop());localMedia.current=null;}
+ async function prepareCallMedia(kind:'audio'|'video'){
+  if(!navigator.mediaDevices?.getUserMedia)throw new Error('This browser does not support microphone or camera access.');
+  const stream=await navigator.mediaDevices.getUserMedia({audio:true,video:kind==='video'});
+  localMedia.current=stream;
+  if(localVideo.current){localVideo.current.srcObject=stream;void localVideo.current.play().catch(()=>undefined);}
+  return stream;
+ }
+ function makePeerConnection(callId:string,stream:MediaStream){
+  const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  peerConnection.current=pc;
+  stream.getTracks().forEach(track=>pc.addTrack(track,stream));
+  pc.onicecandidate=e=>{if(e.candidate&&chatSocket.current?.readyState===WebSocket.OPEN)chatSocket.current.send(JSON.stringify({type:'call:signal',callId,signal:{candidate:e.candidate.toJSON()}}));};
+  pc.ontrack=e=>{const remote=e.streams[0];if(remoteVideo.current){remoteVideo.current.srcObject=remote;void remoteVideo.current.play().catch(()=>undefined);}};
+  pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed')setCallInfo(old=>old?{...old,message:'Connection failed. A TURN relay may be required on this network.'}:old);};
+  return pc;
+ }
+ async function startCall(kind:'audio'|'video'){
+  if(!chat||!chatSocket.current||chatSocket.current.readyState!==WebSocket.OPEN||callBusy||accountType==='guest')return;
+  setCallBusy(true);
+  try{chatSocket.current.send(JSON.stringify({type:'call:start',peerId:chat.id,kind}));}
+  catch(e){setChatError(e instanceof Error?e.message:'Could not start call');}
+  finally{setCallBusy(false);}
+ }
+ async function acceptCall(){
+  if(!callInfo||callInfo.status!=='incoming'||!chatSocket.current||chatSocket.current.readyState!==WebSocket.OPEN)return;
+  setCallBusy(true);
+  try{await prepareCallMedia(callInfo.kind);chatSocket.current.send(JSON.stringify({type:'call:accept',callId:callInfo.id}));setCallInfo(v=>v?{...v,status:'active',message:'Connecting…'}:v);}
+  catch(e){setCallInfo(v=>v?{...v,message:e instanceof Error?e.message:'Could not access microphone or camera'}:v);}
+  finally{setCallBusy(false);}
+ }
+ function finishCall(){
+  if(callInfo&&chatSocket.current?.readyState===WebSocket.OPEN)chatSocket.current.send(JSON.stringify({type:callInfo.status==='incoming'?'call:reject':callInfo.status==='ringing'?'call:cancel':'call:end',callId:callInfo.id}));
+  stopCallMedia();
+ }
+
  const headers={ 'Content-Type':'application/json', ...(token?{Authorization:'Bearer '+token}:{}) };
  async function loadMe(t:string){try{const r=await fetch(API+'/auth/me',{headers:{Authorization:'Bearer '+t}});if(!r.ok)throw new Error('Session expired');const d=await r.json();setMe(d.user);setAccountType(d.accountType==='guest'?'guest':'user');setGuestPermissions(d.guest?.permissions||{});setGuestUpgradeEnabled(d.guest?.upgradeEnabled===true);setGuestExpiresAt(d.accountType==='guest'?d.sessionExpiresAt||null:null);if(d.accountType==='guest'){const p=d.guest?.permissions||{};setPage(p.discover?'Discover':p.randoms?'Randoms':p.chat?'Chat':p.liveViewing?'Live':'Me');}else if(!d.user.displayName)setPage('Me');}catch{localStorage.removeItem('discover_token');setToken('');setMe(null);setAccountType('user');setGuestPermissions({});setGuestExpiresAt(null);}}
  async function loadProfiles(searchTerm=''){if(!token||!guestCan('discover'))return;try{const suffix=searchTerm.trim()?'?q='+encodeURIComponent(searchTerm.trim()):'';const r=await fetch(API+'/discover/profiles'+suffix,{headers:{Authorization:'Bearer '+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not load profiles');setProfiles(d.profiles||[]);}catch(e){setError(e instanceof Error?e.message:'Could not load profiles. Check the API connection.');}}
@@ -170,6 +212,25 @@ export default function App(){
      setChatMessages(old=>old.map(m=>
       m.id===data.messageId?{...m,seenAt:data.seenAt}:m
      ));
+    }else if(data.type==='call:incoming'){
+     setCallInfo({id:data.callId,peerId:data.callerId,kind:data.kind,rate:Number(data.ratePerMinute||0),status:'incoming'});
+    }else if(data.type==='call:ringing'){
+     setCallInfo({id:data.callId,peerId:data.peerId,kind:data.kind,rate:Number(data.ratePerMinute||0),status:'ringing'});
+    }else if(data.type==='call:accepted'){
+     setCallInfo(old=>old?{...old,status:'active',message:'Connecting…'}:old);
+     if(callInfo?.id===data.callId&&callInfo.status==='ringing'){
+      void (async()=>{try{const stream=await prepareCallMedia(callInfo.kind);const pc=makePeerConnection(data.callId,stream);const offer=await pc.createOffer();await pc.setLocalDescription(offer);chatSocket.current?.send(JSON.stringify({type:'call:signal',callId:data.callId,signal:{description:pc.localDescription}}));}catch(e){setCallInfo(old=>old?{...old,message:e instanceof Error?e.message:'Could not start media'}:old);}})();
+     }else if(callInfo?.id===data.callId&&callInfo.status==='active'&&localMedia.current){
+      makePeerConnection(data.callId,localMedia.current);
+     }
+    }else if(data.type==='call:signal'){
+     void (async()=>{try{const signal=data.signal||{};let pc=peerConnection.current;if(!pc&&localMedia.current)pc=makePeerConnection(data.callId,localMedia.current);if(!pc)return;if(signal.description){await pc.setRemoteDescription(new RTCSessionDescription(signal.description));if(signal.description.type==='offer'){const answer=await pc.createAnswer();await pc.setLocalDescription(answer);chatSocket.current?.send(JSON.stringify({type:'call:signal',callId:data.callId,signal:{description:pc.localDescription}}));}}else if(signal.candidate){await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));}}catch(e){setCallInfo(old=>old?{...old,message:e instanceof Error?e.message:'WebRTC negotiation failed'}:old);}})();
+    }else if(data.type==='call:finished'){
+     setCallInfo(old=>old?{...old,status:'finished',chargedCoins:Number(data.chargedCoins||0),billedMinutes:Number(data.billedMinutes||0),message:data.error||data.status}:old);
+     stopCallMedia();
+    }else if(data.type==='call:error'){
+     setCallInfo(old=>old?{...old,message:data.error}:old);
+     setChatError(data.error||'Call error');
     }else if(data.type==='error'){
      setChatError(data.error||'Chat connection error');
     }
@@ -383,8 +444,16 @@ export default function App(){
    <button className="back" onClick={()=>setChat(null)}><ArrowLeft size={16}/></button>
    {chat.avatarUrl?<img src={chat.avatarUrl} alt=""/>:genderAvatar(chat.gender)}
    <div><b>{chat.displayName}</b><small>{chatConnected?'Connected':'Connecting…'}</small></div>
+   {accountType!=='guest'&&<><button className="text-button" disabled={callBusy||!!callInfo&&callInfo.status!=='finished'} onClick={()=>startCall('audio')}><Phone size={16}/> Audio</button><button className="text-button" disabled={callBusy||!!callInfo&&callInfo.status!=='finished'} onClick={()=>startCall('video')}><Video size={16}/> Video</button></>}
    <button className="text-button" onClick={()=>setChat(null)}>Back</button>
   </div>
+  {callInfo&&callInfo.status!=='finished'&&<section className="call-panel">
+   <div className="sectionhead"><div><p className="eyebrow">{callInfo.kind.toUpperCase()} CALL</p><b>{callInfo.status==='incoming'?'Incoming call':callInfo.status==='ringing'?'Calling…':'Call connected'}</b><small>{callInfo.rate} coins per minute · caller pays</small></div></div>
+   {callInfo.kind==='video'&&<div className="call-video"><video ref={remoteVideo} autoPlay playsInline/><video ref={localVideo} autoPlay muted playsInline/></div>}
+   {callInfo.message&&<p className="form-error">{callInfo.message}</p>}
+   {callInfo.status==='incoming'?<div className="call-actions"><button className="primary" disabled={callBusy} onClick={acceptCall}>Accept</button><button className="secondary" onClick={finishCall}>Decline</button></div>:<button className="secondary" onClick={finishCall}>End call</button>}
+  </section>}
+  {callInfo?.status==='finished'&&<div className="call-summary"><b>Call ended</b><span>{callInfo.billedMinutes||0} minute(s) · {callInfo.chargedCoins||0} coins charged</span><button className="text-button" onClick={()=>setCallInfo(null)}>Dismiss</button></div>}
   <div className="messages">
    {chatMessages.filter(m=>
     (m.from===me?.id&&m.to===chat.id)||
