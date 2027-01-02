@@ -331,7 +331,7 @@ app.get('/api/wallet',auth,async(req:AuthedRequest,res)=>{
   if(req.accountType==='guest')return res.status(403).json({error:'Guest wallet is not enabled until separate guest coin accounting is available'});
   try{
     const [user,transactions]=await Promise.all([
-      User.findById(req.userId).select('coinBalance'),
+      User.findById(req.userId).select('coinBalance diamondBalance'),
       CoinTransaction.find({userId:req.userId,status:'completed'}).sort({createdAt:-1}).limit(50).select('amount balanceAfter type reason source createdAt').lean()
     ]);
     if(!user)return res.status(404).json({error:'Account not found'});
