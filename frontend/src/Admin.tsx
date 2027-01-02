@@ -6,6 +6,8 @@ type Staff={id:string;name:string;email:string;permissions:string[];isActive:boo
 type GuestAccount={id:string;displayName:string;isActive:boolean;expiresAt:string|null;createdAt:string|null;balance:number};
 type Permission='overview:view'|'users:view'|'users:ban'|'users:unban'|'users:delete'|'coins:adjust'|'verification:view'|'verification:review'|'reports:view'|'reports:review'|'gifts:view'|'gifts:manage'|'rewards:view'|'rewards:manage'|'support:view'|'support:reply'|'support:manage'|'agents:view'|'agents:manage'|'withdrawals:view'|'withdrawals:review'|'withdrawals:manage'|'platform:view'|'platform:manage'|'audit:view'|'analytics:view'|'ads:view'|'ads:manage'|'payments:view'|'payments:manage'|'payments:review';
 type UserReport={id:string;reporterId:string;reporterName:string;targetUserId:string;targetName:string;targetActive:boolean;reason:string;details:string;status:string;createdAt:string|null};
+type LiveRoomAdmin={id:string;hostId:string;hostName:string;hostActive:boolean;title:string;category:string;status:string;viewerCount:number;startedAt:string|null};
+type LiveReportAdmin={id:string;roomId:string;reporterId:string;reporterName:string;hostId:string;hostName:string;reason:string;status:string;createdAt:string|null};
 type VerificationRequest={id:string;displayName:string;email:string;phone:string;status:string;submittedAt:string|null;reviewedAt:string|null;reviewNote:string};
 
 type GuestPermission=
@@ -108,6 +110,7 @@ export default function Admin(){
  const [users,setUsers]=useState<AdminUser[]>([]);
  const [verificationRequests,setVerificationRequests]=useState<VerificationRequest[]>([]);
  const [reports,setReports]=useState<UserReport[]>([]);
+ const [liveRooms,setLiveRooms]=useState<LiveRoomAdmin[]>([]),[liveReports,setLiveReports]=useState<LiveReportAdmin[]>([]),[liveBusy,setLiveBusy]=useState('');
  const [agents,setAgents]=useState<{id:string;userId:string;name:string;contact:string;status:string;code:string;commissionRate:number;referralCount:number;commissionBalance:number;applicationMessage:string;reviewNote:string}[]>([]),[agentBusy,setAgentBusy]=useState('');
  const [paymentSettings,setPaymentSettings]=useState({manualBdtEnabled:false,coinsPerBdt:1,minimumBdt:50,maximumBdt:50000,methods:['bkash','nagad','bank'],instructions:''}),[rechargeRequests,setRechargeRequests]=useState<{id:string;userId:string;userName:string;contact:string;method:string;amountBdt:number;coinsCredited:number;senderAccount:string;transactionReference:string;status:string;reviewNote:string;createdAt:string|null}[]>([]),[paymentBusy,setPaymentBusy]=useState(false),[paymentActionBusy,setPaymentActionBusy]=useState('');
  const [ads,setAds]=useState<{id:string;title:string;body:string;imageUrl:string;targetUrl:string;placement:string;active:boolean;priority:number;impressions:number;clicks:number}[]>([]),[adDraft,setAdDraft]=useState({title:'',body:'',imageUrl:'',targetUrl:'',placement:'discover',priority:0}),[adsBusy,setAdsBusy]=useState(false);
@@ -183,6 +186,7 @@ export default function Admin(){
     setStaff(d.staff||[]);
    }
    if(can('reports:view')&&section==='reports'){const d=await request('/reports?status=open');setReports(d.reports||[]);}
+   if(can('reports:view')&&section==='live'){const [rooms,reports]=await Promise.all([request('/live/rooms'),request('/live/reports?status=pending')]);setLiveRooms(rooms.rooms||[]);setLiveReports(reports.reports||[]);}
    if(can('gifts:view')&&section==='gifts'){const [d,s]=await Promise.all([request('/gifts'),request('/gifts/settings')]);setGiftItems(d.gifts||[]);if(s.settings)setGiftSettings(s.settings);}
    if(can('rewards:view')&&section==='rewards'){const d=await request('/rewards');if(d.settings)setRewardSettings(d.settings);}
    if(can('support:view')&&section==='support'){const d=await request('/support/tickets?status=all');setSupportTickets(d.tickets||[]);if(role==='admin'){const s=await request('/staff');setSupportStaff(s.staff||[]);}}
@@ -378,6 +382,7 @@ export default function Admin(){
   ...(role==='admin'?[{id:'staff' as const,label:'♧ Staff Management'},{id:'guest' as const,label:'♙ Guest Settings'}]:[]),
   ...(can('verification:view')?[{id:'verification' as const,label:'✓ Verification'}]:[]),
   ...(can('reports:view')?[{id:'reports' as const,label:'⚑ User Reports'}]:[]),
+  ...(can('reports:view')?[{id:'live' as const,label:'◉ Live Moderation'}]:[]),
   ...(can('gifts:view')?[{id:'gifts' as const,label:'🎁 Gift Management'}]:[]),
   ...(can('rewards:view')?[{id:'rewards' as const,label:'🪙 Reward Management'}]:[]),
   ...(can('support:view')?[{id:'support' as const,label:'☏ Customer Support'}]:[]),
@@ -401,7 +406,7 @@ export default function Admin(){
    </div>
   </aside>
   <main className="admin-main">
-   <header><div><small>DISCOVER / ADMIN</small><h1>{section==='overview'?'Overview':section==='users'?'User management':section==='staff'?'Staff management':section==='guest'?'Guest Settings':section==='reports'?'User reports':section==='gifts'?'Gift management':section==='rewards'?'Reward management':section==='support'?'Customer support':section==='agents'?'Agent management':section==='withdrawals'?'Withdrawal management':section==='platform'?'Platform settings':section==='audit'?'Audit logs':section==='analytics'?'Analytics':section==='ads'?'Ads management':section==='payments'?'Payment management':'Profile verification'}</h1></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></header>
+   <header><div><small>DISCOVER / ADMIN</small><h1>{section==='overview'?'Overview':section==='users'?'User management':section==='staff'?'Staff management':section==='guest'?'Guest Settings':section==='reports'?'User reports':section==='live'?'Live moderation':section==='gifts'?'Gift management':section==='rewards'?'Reward management':section==='support'?'Customer support':section==='agents'?'Agent management':section==='withdrawals'?'Withdrawal management':section==='platform'?'Platform settings':section==='audit'?'Audit logs':section==='analytics'?'Analytics':section==='ads'?'Ads management':section==='payments'?'Payment management':'Profile verification'}</h1></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></header>
    {error&&<p className="admin-error">{error}</p>}
 
    {role==='staff'&&visibleSections.length===0&&<section className="admin-panel">
@@ -468,6 +473,17 @@ export default function Admin(){
     </tbody></table>{!reports.length&&<p className="admin-muted">No open reports.</p>}</div>
    </section>}
 
+
+   {section==='live'&&can('reports:view')&&<section className="admin-panel">
+    <div className="admin-staff-heading"><div><h2>Live room oversight</h2><p>Review active room presence and terminate rooms that violate platform rules. Video transport is not configured yet.</p></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></div>
+    <div className="admin-table-wrap"><table><thead><tr><th>Room / Host</th><th>Category</th><th>Viewers</th><th>Started</th><th>Action</th></tr></thead><tbody>
+     {liveRooms.map(room=><tr key={room.id}><td><b>{room.title}</b><small>{room.hostName} · {room.hostId}</small></td><td>{room.category}</td><td>{room.viewerCount}</td><td>{room.startedAt?new Date(room.startedAt).toLocaleString():'—'}</td><td>{can('reports:review')?<button className="admin-danger" disabled={liveBusy===room.id} onClick={async()=>{if(!window.confirm('Terminate this live room?'))return;setLiveBusy(room.id);try{await request('/live/rooms/'+room.id+'/terminate',{method:'POST',body:'{}'});setLiveRooms(old=>old.filter(x=>x.id!==room.id));}catch(e){setError(e instanceof Error?e.message:'Could not terminate live room');}finally{setLiveBusy('');}}}>Terminate room</button>:<span className="admin-muted">View only</span>}</td></tr>)}
+    </tbody></table>{!liveRooms.length&&<p className="admin-muted">No active live rooms.</p>}</div>
+    <div className="admin-staff-heading"><div><h2>Pending live reports</h2><p>Review reports submitted against live rooms.</p></div></div>
+    <div className="admin-table-wrap"><table><thead><tr><th>Host / Room</th><th>Reporter</th><th>Reason</th><th>Submitted</th><th>Review</th></tr></thead><tbody>
+     {liveReports.map(report=><tr key={report.id}><td><b>{report.hostName}</b><small>Room {report.roomId}</small></td><td>{report.reporterName}</td><td>{report.reason}</td><td>{report.createdAt?new Date(report.createdAt).toLocaleString():'—'}</td><td>{can('reports:review')?<><button className="admin-unban" disabled={liveBusy===report.id} onClick={async()=>{setLiveBusy(report.id);try{await request('/live/reports/'+report.id,{method:'PATCH',body:JSON.stringify({status:'reviewed'})});setLiveReports(old=>old.filter(x=>x.id!==report.id));}catch(e){setError(e instanceof Error?e.message:'Could not review report');}finally{setLiveBusy('');}}}>Mark reviewed</button>{' '}<button className="admin-unban" disabled={liveBusy===report.id} onClick={async()=>{setLiveBusy(report.id);try{await request('/live/reports/'+report.id,{method:'PATCH',body:JSON.stringify({status:'dismissed'})});setLiveReports(old=>old.filter(x=>x.id!==report.id));}catch(e){setError(e instanceof Error?e.message:'Could not dismiss report');}finally{setLiveBusy('');}}}>Dismiss</button>{' '}<button className="admin-danger" disabled={liveBusy===report.id} onClick={async()=>{if(!window.confirm('Terminate the reported live room?'))return;setLiveBusy(report.roomId);try{await request('/live/rooms/'+report.roomId+'/terminate',{method:'POST',body:'{}'});await request('/live/reports/'+report.id,{method:'PATCH',body:JSON.stringify({status:'reviewed',note:'Room terminated during moderation'})});setLiveRooms(old=>old.filter(x=>x.id!==report.roomId));setLiveReports(old=>old.filter(x=>x.id!==report.id));}catch(e){setError(e instanceof Error?e.message:'Could not moderate live room');}finally{setLiveBusy('');}}}>Terminate room</button></>:<span className="admin-muted">View only</span>}</td></tr>)}
+    </tbody></table>{!liveReports.length&&<p className="admin-muted">No pending live reports.</p>}</div>
+   </section>}
    {section==='staff'&&role==='admin'&&<section className="admin-panel">
     <div className="admin-staff-heading"><div><h2>Staff accounts</h2><p>Create staff accounts and control their access to Admin Panel.</p></div><button className="admin-primary" onClick={openCreateStaff}>+ Create Staff</button></div>
     <div className="admin-table-wrap"><table><thead><tr><th>Staff</th><th>Permissions</th><th>Status</th><th>Action</th></tr></thead><tbody>
