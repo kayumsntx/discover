@@ -283,7 +283,7 @@ app.get('/api/rewards/daily/status',auth,async(req:AuthedRequest,res)=>{
  const [claim,latest]=await Promise.all([DailyRewardClaim.findOne({userId:req.userId,dayKey:today}).lean(),DailyRewardClaim.findOne({userId:req.userId}).sort({dayKey:-1}).lean()]);
  const nextStreak=latest?.dayKey===previousUtcDayKey()?Number(latest?.streak||0)+1:1;
  const rewardSettings:any=await getRewardSettings();
- return res.json({claimedToday:!!claim,todayReward:claim?.rewardCoins||Number(rewardSettings.dailyBaseCoins||0)+(nextStreak%7===0?Number(rewardSettings.weeklyStreakBonusCoins||0):0),streak:Number(latest?.streak||0),lastClaimDay:latest?.dayKey||null});
+ return res.json({claimedToday:!!claim,todayReward:claim?claim.rewardCoins:Number(rewardSettings.dailyBaseCoins||0)+(nextStreak%7===0?Number(rewardSettings.weeklyStreakBonusCoins||0):0),streak:Number(latest?.streak||0),lastClaimDay:latest?.dayKey||null});
 });
 app.post('/api/rewards/daily/claim',auth,async(req:AuthedRequest,res)=>{
  if(req.accountType==='guest')return res.status(403).json({error:'Daily rewards are available for full accounts only'});
