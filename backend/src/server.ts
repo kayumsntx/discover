@@ -666,6 +666,8 @@ chatWss.on('connection', ws => {
           ws.close(4401, 'Invalid authentication');
           return;
         }
+        const platform:any=await getPlatformSettings();
+        if(platform.maintenanceMode||platform.chatEnabled!==true){ws.close(1013,platform.maintenanceMode?(platform.maintenanceMessage||'Discover is under maintenance'):'Chat is disabled by Admin');return;}
         const session = await Session.findOne({
           tokenHash: tokenHash(data.token),
           expiresAt: {$gt: new Date()}
