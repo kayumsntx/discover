@@ -11,18 +11,19 @@ All routes are mounted under `/api/features` and require the normal Discover bea
 - `POST /live/rooms/:id/leave` — leave viewer presence.
 - `POST /live/rooms/:id/end` — host ends their room.
 - `POST /live/rooms/:id/report` — submit a moderation report.
+- `POST /live/rooms/:id/token` — receive a short-lived LiveKit token after platform, Guest permission, room membership and block checks.
 
 ## Admin moderation
 
-The Admin Panel Live Moderation section lists active rooms and pending reports. Staff/Admin with `reports:review` can terminate a room, mark reports reviewed, or dismiss reports. Admin actions are recorded by the existing Admin audit middleware.
+The Admin Panel Live Moderation section lists active rooms, pending reports and joined viewers. Staff/Admin with `reports:view` can inspect active viewer presence. Staff/Admin with `reports:review` can remove an active viewer from the LiveKit room, terminate a room, mark reports reviewed, or dismiss reports. Admin actions are recorded by the existing Admin audit middleware.
 
 ## Storage and safeguards
 
 Room, participant presence, and report records are persisted in MongoDB. A host can have only one active room according to the application check. Presence heartbeats refresh every 20 seconds from the client; stale viewer presence is expired during room-list refresh after 90 seconds without a heartbeat. Distributed concurrency locking remains a follow-up hardening task. Viewer access checks the platform Live toggle and block relationships.
 
-## Media provider is not configured
+## Live media availability
 
-The current module is a room and moderation control plane only. It does not provide live video/audio ingest, encoding, transcoding, playback, recording, chat overlay, or media moderation. API responses deliberately set `mediaAvailable: false`. A production provider or self-hosted media stack must be selected and configured before real broadcasts can start. Provider-specific credentials must stay server-side; never expose ingest secrets or signing keys to browser clients.
+Discover now has a LiveKit media integration path. Real audio/video is available only when the backend is configured with valid LiveKit credentials and a reachable self-hosted LiveKit server. Without those settings, Discover continues to provide room and viewer-presence controls but reports `mediaAvailable: false`. Recording, transcoding, chat overlays, automated content moderation and production observability are not included. Provider credentials stay server-side; never expose API secrets or signing keys to browser clients.
 
 ## LiveKit media integration
 
@@ -54,7 +55,9 @@ Run LiveKit as an isolated service with its own configuration, API key/secret an
 
 ### Current safeguards and limitations
 
-- Existing Discover room membership, Guest permissions, block checks and Live platform toggle are still enforced before issuing a token.
+- Existing Discover room membership, Guest permissions, block checks and Live platform toggle are enforced before issuing a token.
+- The Admin Panel can remove a selected viewer from a LiveKit room; the viewer's Discover presence is marked left only after the LiveKit removal succeeds.
+- Client UI reports reconnecting/reconnected/disconnected states. The LiveKit SDK manages its normal reconnect attempts; users must rejoin after a terminal disconnect.
 - Tokens expire after 10 minutes; request a fresh token after rejoining rather than persisting tokens.
 - Ending a room triggers LiveKit room deletion; if the media server is unreachable, Discover reports the termination failure for operator follow-up.
-- This is the first media integration pass. It still needs end-to-end tests on separate devices/networks, mobile browser camera/microphone permission testing, reconnect handling, moderation actions against LiveKit participants, capacity/load testing and monitoring before production rollout.
+- This is an initial media integration pass. It still needs end-to-end tests on separate devices/networks, mobile browser camera/microphone permission testing, expired-token recovery, moderation verification, capacity/load testing and monitoring before production rollout.
