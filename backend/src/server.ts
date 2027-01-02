@@ -139,7 +139,7 @@ function guestPermission(permission:string){
 const CoinTransactionSchema=new Schema({
   userId:{type:Schema.Types.ObjectId,required:true,index:true},
   amount:{type:Number,required:true},balanceAfter:{type:Number,default:null},
-  type:{type:String,enum:['admin_adjustment','gift_sent','referral_reward','otp_reward'],required:true},
+  type:{type:String,enum:['admin_adjustment','gift_sent','referral_reward','otp_reward','daily_reward'],required:true},
   reason:{type:String,required:true,maxlength:500},source:{type:String,required:true},
   actorType:{type:String,enum:['admin','staff','system'],required:true},actorId:{type:String,required:true},
   idempotencyKey:{type:String,required:true},
@@ -147,6 +147,13 @@ const CoinTransactionSchema=new Schema({
 },{timestamps:true});
 CoinTransactionSchema.index({userId:1,idempotencyKey:1},{unique:true});
 const CoinTransaction=mongoose.models.DiscoverCoinTransaction||mongoose.model('DiscoverCoinTransaction',CoinTransactionSchema);
+
+const DailyRewardClaimSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},dayKey:{type:String,required:true},streak:{type:Number,required:true,min:1},rewardCoins:{type:Number,required:true,min:1}},{timestamps:true,collection:'discoverdailyrewardclaims'});
+DailyRewardClaimSchema.index({userId:1,dayKey:1},{unique:true});
+DailyRewardClaimSchema.index({userId:1,dayKey:-1});
+const DailyRewardClaim=mongoose.models.DiscoverDailyRewardClaim||mongoose.model('DiscoverDailyRewardClaim',DailyRewardClaimSchema);
+function utcDayKey(date=new Date()){return date.toISOString().slice(0,10);}
+function previousUtcDayKey(){return utcDayKey(new Date(Date.now()-86400000));}
 const OtpChallengeSchema=new Schema({
   userId:{type:Schema.Types.ObjectId,required:true,index:true},
   channel:{type:String,enum:['email','phone'],required:true},
@@ -267,6 +274,30 @@ app.post('/api/auth/register',async(req,res)=>{
 app.post('/api/auth/login',async(req,res)=>{try{const identity=String(req.body.identity||'').trim().toLowerCase();const password=String(req.body.password||'');if(!identity||!password)return res.status(400).json({error:'Enter your email/phone and password'});const user=await User.findOne({$or:[{email:identity},{phone:identity}]});if(!user||!user.passwordHash||!await verifyPassword(password,user.passwordHash))return res.status(401).json({error:'Incorrect login details'});if(user.accountType&&user.accountType!=='user')return res.status(403).json({error:'This account cannot sign in through the user app'});if(!user.isActive){if(user.banUntil&&user.banUntil<=new Date()){await User.updateOne({_id:user._id},{$set:{isActive:true,banUntil:null,banReason:''}});}else{return res.status(403).json({error:'This account is suspended'});}}const token=await issueSession(user._id);return res.json({token,user:publicProfile(user)});}catch{return res.status(500).json({error:'Could not sign in'});}});
 app.post('/api/auth/logout',async(req,res)=>{const token=(req.headers.authorization||'').replace(/^Bearer /,'');if(token&&token.length<=256)await Session.deleteOne({tokenHash:tokenHash(token)});res.json({ok:true});});
 app.get('/api/auth/me',auth,async(req:AuthedRequest,res)=>{const user=await User.findById(req.userId);if(!user)return res.status(404).json({error:'Account not found'});let guest=null;if(req.accountType==='guest'){const settings:any=await getGuestSettings();guest={permissions:settings?.permissions||{},upgradeEnabled:settings?.upgradeEnabled===true};}res.json({user:publicProfile(user),accountType:req.accountType||'user',sessionExpiresAt:req.sessionExpiresAt||null,guest});});
+
+app.get('/api/rewards/daily/status',auth,async(req:AuthedRequest,res)=>{
+ if(req.accountType==='guest')return res.status(403).json({error:'Daily rewards are available for full accounts only'});
+ const today=utcDayKey();
+ const [claim,latest]=await Promise.all([DailyRewardClaim.findOne({userId:req.userId,dayKey:today}).lean(),DailyRewardClaim.findOne({userId:req.userId}).sort({dayKey:-1}).lean()]);
+ const nextStreak=latest?.dayKey===previousUtcDayKey()?Number(latest?.streak||0)+1:1;
+ return res.json({claimedToday:!!claim,todayReward:claim?.rewardCoins||(nextStreak%7===0?30:10),streak:Number(latest?.streak||0),lastClaimDay:latest?.dayKey||null});
+});
+app.post('/api/rewards/daily/claim',auth,async(req:AuthedRequest,res)=>{
+ if(req.accountType==='guest')return res.status(403).json({error:'Daily rewards are available for full accounts only'});
+ const today=utcDayKey(),yesterday=previousUtcDayKey();
+ const previous:any=await DailyRewardClaim.findOne({userId:req.userId,dayKey:yesterday}).lean();
+ const streak=previous?Number(previous.streak||0)+1:1;
+ const rewardCoins=streak%7===0?30:10;
+ let claim:any;
+ try{claim=await DailyRewardClaim.create({userId:req.userId,dayKey:today,streak,rewardCoins});}
+ catch(error:any){if(error?.code===11000){const existing:any=await DailyRewardClaim.findOne({userId:req.userId,dayKey:today}).lean();const user:any=await User.findById(req.userId).select('coinBalance').lean();return res.json({ok:true,alreadyClaimed:true,rewardCoins:existing?.rewardCoins||0,streak:existing?.streak||0,balance:Number(user?.coinBalance||0)});}throw error;}
+ const idempotencyKey='daily_reward_'+today;
+ const marker='coinAppliedOps.'+idempotencyKey;
+ const updated:any=await User.findOneAndUpdate({_id:req.userId,[marker]:{$ne:true}},{$inc:{coinBalance:rewardCoins},$set:{[marker]:true}},{new:true}).select('coinBalance').lean();
+ if(!updated){await DailyRewardClaim.deleteOne({_id:claim._id});return res.status(404).json({error:'Account not found'});}
+ await CoinTransaction.updateOne({userId:req.userId,idempotencyKey},{$setOnInsert:{userId:req.userId,amount:rewardCoins,balanceAfter:Number(updated.coinBalance||0),type:'daily_reward',reason:streak%7===0?'Daily login reward + 7-day streak bonus':'Daily login reward',source:'daily_reward',actorType:'system',actorId:'system',idempotencyKey,status:'completed'}},{upsert:true});
+ return res.status(201).json({ok:true,alreadyClaimed:false,rewardCoins,streak,balance:Number(updated.coinBalance||0)});
+});
 app.get('/api/wallet',auth,async(req:AuthedRequest,res)=>{
   if(req.accountType==='guest')return res.status(403).json({error:'Guest wallet is not enabled until separate guest coin accounting is available'});
   try{
