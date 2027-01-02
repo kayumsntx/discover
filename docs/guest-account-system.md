@@ -51,6 +51,11 @@ All Guest permissions default to disabled. Settings are checked by the backend, 
 
 Usage counters are stored in MongoDB with expiry and are not reset by restarting the backend. Daily counters use UTC day boundaries.
 
+## Admin audit logs
+
+- Admin and Staff write actions are recorded with actor type/ID, method and route, target ID, response status and a small allowlist of safe details. Passwords, tokens and payout account details are not copied into the audit record.
+- `GET /api/admin/audit-logs?limit=200` is available to Admin or Staff with the `audit:view` permission.
+
 ## Platform module controls
 
 - Admin can enable/disable Discover, Randoms, Chat, Wallet, Live and Customer Support, and can enable global maintenance mode with a custom message.
