@@ -68,6 +68,7 @@ const DiscoverReport=mongoose.models.DiscoverReport||mongoose.model('DiscoverRep
 const AdminLiveRoom=mongoose.models.DiscoverLiveRoom||mongoose.model('DiscoverLiveRoom',new Schema({}, {strict:false,collection:'discoverliverooms'}));
 const AdminLiveParticipant=mongoose.models.DiscoverLiveParticipant||mongoose.model('DiscoverLiveParticipant',new Schema({}, {strict:false,collection:'discoverliveparticipants'}));
 const AdminLiveReport=mongoose.models.DiscoverLiveReport||mongoose.model('DiscoverLiveReport',new Schema({}, {strict:false,collection:'discoverlivereports'}));
+const AdminLiveEvent=mongoose.models.DiscoverLiveEvent||mongoose.model('DiscoverLiveEvent',new Schema({}, {strict:false,collection:'discoverliveevents'}));
 
 
 
@@ -446,6 +447,18 @@ router.get('/support/tickets/:id/messages',access('support:view'),async(req,res)
 router.post('/support/tickets/:id/messages',access('support:reply'),async(req:AdminRequest,res)=>{const text=String(req.body.text||'').trim();if(text.length<1||text.length>2000)return res.status(400).json({error:'Reply must be 1–2,000 characters'});const ticket:any=await SupportTicket.findById(req.params.id);if(!ticket)return res.status(404).json({error:'Support ticket not found'});if(ticket.status==='closed')return res.status(409).json({error:'Ticket is closed'});const message=await SupportMessage.create({ticketId:ticket._id,senderType:req.actorType||'admin',senderId:req.actorId||'admin',text});ticket.status='waiting_user';ticket.lastMessageAt=new Date();await ticket.save();return res.status(201).json({ok:true,message:{id:String(message._id),senderType:message.senderType,text,createdAt:message.createdAt}});});
 router.patch('/support/tickets/:id',access('support:manage'),async(req:AdminRequest,res)=>{const ticket:any=await SupportTicket.findById(req.params.id);if(!ticket)return res.status(404).json({error:'Support ticket not found'});const update:any={};if(req.body.status!==undefined){const status=String(req.body.status);if(!['open','in_progress','waiting_user','closed'].includes(status))return res.status(400).json({error:'Invalid ticket status'});update.status=status;}if(req.body.assignedTo!==undefined){let assignedTo=String(req.body.assignedTo||'').trim();if(assignedTo==='me'&&req.actorType==='staff')assignedTo=String(req.actorId||'');if(!assignedTo)update.assignedTo=null;else{if(!/^[a-f0-9]{24}$/i.test(assignedTo)||!await Staff.exists({_id:assignedTo,isActive:true}))return res.status(400).json({error:'Choose an active Staff account'});update.assignedTo=assignedTo;}}if(!Object.keys(update).length)return res.status(400).json({error:'No ticket changes provided'});await SupportTicket.updateOne({_id:ticket._id},{$set:update});return res.json({ok:true,status:update.status||ticket.status,assignedTo:update.assignedTo===undefined?ticket.assignedTo:update.assignedTo});});
 
+router.get('/live/events',access('reports:view'),async(_req,res)=>{
+ const rows:any[]=await AdminLiveEvent.find({status:{$in:['scheduled','starting','live']}}).sort({scheduledAt:1}).limit(300).lean();
+ const hosts:any[]=rows.length?await userModel().find({_id:{$in:rows.map(row=>row.hostId)}}).select('profile.displayName email phone').lean():[];
+ const byId=new Map(hosts.map((user:any)=>[String(user._id),user]));
+ return res.json({events:rows.map((event:any)=>{const user:any=byId.get(String(event.hostId));return{id:String(event._id),hostId:String(event.hostId),hostName:user?.profile?.displayName||'Deleted user',contact:user?.email||user?.phone||'',title:event.title,category:event.category,description:event.description||'',scheduledAt:event.scheduledAt,status:event.status,roomId:event.roomId?String(event.roomId):null,startedAt:event.startedAt||null};})});
+});
+router.post('/live/events/:id/cancel',access('reports:review'),async(req,res)=>{
+ const id=String(req.params.id);if(!mongoose.Types.ObjectId.isValid(id))return res.status(400).json({error:'Invalid live event'});
+ const event:any=await AdminLiveEvent.findOneAndUpdate({_id:id,status:'scheduled'},{$set:{status:'cancelled'}},{new:true});
+ if(!event)return res.status(404).json({error:'Scheduled event not found or already started'});
+ return res.json({ok:true,status:event.status});
+});
 router.get('/live/rooms',access('reports:view'),async(_req,res)=>{
  const rooms:any[]=await AdminLiveRoom.find({status:'live'}).sort({startedAt:-1}).limit(200).lean();
  const ids=rooms.map(x=>x._id),hostIds=rooms.map(x=>x.hostId);
@@ -505,7 +518,8 @@ router.post('/live/rooms/:id/terminate',access('reports:review'),async(req:Admin
  if(!room)return res.status(404).json({error:'Active live room not found'});
  await Promise.all([
   userModel().updateOne({_id:room.hostId},{$set:{'profile.isLive':false}}),
-  AdminLiveParticipant.updateMany({roomId:room._id,status:'joined'},{$set:{status:'left',leftAt:new Date()}})
+  AdminLiveParticipant.updateMany({roomId:room._id,status:'joined'},{$set:{status:'left',leftAt:new Date()}}),
+  AdminLiveEvent.updateMany({roomId:room._id,status:'live'},{$set:{status:'ended',endedAt:new Date()}})
  ]);
  return res.json({ok:true,roomId:String(room._id),status:'terminated'});
 });
