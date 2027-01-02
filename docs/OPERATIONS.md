@@ -48,7 +48,7 @@ To install the supplied systemd template, first create a dedicated `discover-bac
 
 The monitoring templates add two checks:
 
-- `deploy/monitoring/discover-monitor.sh` probes API readiness and checks that the latest MongoDB backup is within the configured age and has a valid SHA-256 sidecar.
+- `deploy/monitoring/discover-monitor.sh` probes API readiness, checks freshness and SHA-256 integrity for MongoDB and private-file archives, and warns when the backup filesystem free space falls below the configured threshold.
 - `deploy/systemd/discover-monitor.service` and `discover-monitor.timer` run that check every five minutes after boot. A failed check is recorded in the systemd journal.
 - `deploy/systemd/discover-backup.service` uses `OnFailure=discover-alert.service` so a failed backup triggers an alert attempt.
 - `deploy/monitoring/discover-alert.sh` sends a small JSON `text` message to a configured HTTPS webhook. No provider-specific URL or credential is committed.
@@ -59,10 +59,14 @@ Add these variables to the protected `/etc/discover/backup.env` file:
 DISCOVER_HEALTH_URL=http://127.0.0.1:5000/api/health/ready
 DISCOVER_BACKUP_DIR=/var/backups/discover
 DISCOVER_MAX_BACKUP_AGE_HOURS=30
+DISCOVER_MAX_FILES_BACKUP_AGE_HOURS=30
+DISCOVER_MIN_FREE_DISK_PERCENT=10
+DISCOVER_UPLOAD_DIR=/srv/acis-data/discover/uploads
+DISCOVER_VERIFICATION_DIR=/srv/acis-data/discover/verification-private
 DISCOVER_ALERT_WEBHOOK_URL=https://your-alert-provider.example/webhook
 ```
 
-The default health URL assumes the API listens on port 5000; set it to the actual local API address. Keep the webhook secret in the root-controlled environment file, not in Git. Install the alert and monitor unit files, then run `systemctl daemon-reload` and `systemctl enable --now discover-monitor.timer`. Confirm operation with `systemctl list-timers discover-monitor.timer`, `systemctl start discover-monitor.service` and `journalctl -u discover-monitor.service -u discover-alert.service`. The monitor checks database backup freshness and checksum, but does not verify private-file archive freshness, off-host copies, restore success, CPU, RAM or disk capacity. Add those checks before treating this as complete production observability.
+The default health URL assumes the API listens on port 5000; set it to the actual local API address. Keep the webhook secret in the root-controlled environment file, not in Git. Install the alert and monitor unit files, then run `systemctl daemon-reload` and `systemctl enable --now discover-monitor.timer`. Confirm operation with `systemctl list-timers discover-monitor.timer`, `systemctl start discover-monitor.service` and `journalctl -u discover-monitor.service -u discover-alert.service`. The monitor checks database and private-file backup freshness and checksums, plus free space on the backup filesystem. It does not verify off-host copies, restore success, CPU or RAM. Add those checks before treating this as complete production observability.
 
 If no webhook is configured, the scripts log that alert delivery was skipped; they do not claim that an alert was sent. A webhook failure is recorded in the journal. The timer and units are templates only and are not installed or enabled by repository CI.
 
