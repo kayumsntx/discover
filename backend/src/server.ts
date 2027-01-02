@@ -355,6 +355,7 @@ app.post('/api/rewards/daily/claim',auth,async(req:AuthedRequest,res)=>{
 app.get('/api/payments/settings',auth,async(_req,res)=>{const settings:any=await getPaymentSettings();return res.json({settings:{manualBdtEnabled:settings.manualBdtEnabled===true,coinsPerBdt:Number(settings.coinsPerBdt||0),minimumBdt:Number(settings.minimumBdt||0),maximumBdt:Number(settings.maximumBdt||0),methods:settings.methods||[],instructions:settings.instructions||'',binancePayEnabled:settings.binancePayEnabled===true&&!!process.env.BINANCE_PAY_API_KEY&&!!process.env.BINANCE_PAY_SECRET_KEY,binancePayConfigured:!!process.env.BINANCE_PAY_API_KEY&&!!process.env.BINANCE_PAY_SECRET_KEY,binancePayCoinsPerUsdt:Number(settings.binancePayCoinsPerUsdt||100),binancePayMinimumUsdt:Number(settings.binancePayMinimumUsdt||1),binancePayMaximumUsdt:Number(settings.binancePayMaximumUsdt||1000),binancePaySupportedCurrencies:settings.binancePaySupportedCurrencies||['USDT','USDC','BNB','BTC']}});});
 
 const BINANCE_PAY_HOST=(process.env.BINANCE_PAY_API_HOST||'https://bpay.binanceapi.com').replace(/\/$/,'');
+if(new URL(BINANCE_PAY_HOST).protocol!=='https:')throw new Error('BINANCE_PAY_API_HOST must use HTTPS');
 function binancePayConfigured(){return !!(process.env.BINANCE_PAY_API_KEY&&process.env.BINANCE_PAY_SECRET_KEY);}
 async function binancePayPost(path:string,payload:Record<string,unknown>={}){
  if(!binancePayConfigured())throw new Error('Binance Pay API credentials are not configured');
@@ -445,6 +446,8 @@ app.post('/api/payments/binance/orders',auth,async(req:AuthedRequest,res)=>{
  if(!Number.isSafeInteger(coinsToCredit)||coinsToCredit<1||coinsToCredit>100000000)return res.status(400).json({error:'Configured USDT-to-Coin rate produces an invalid credit'});
  const existing:any=await BinancePayOrder.findOne({userId:req.userId,idempotencyKey});
  if(existing)return res.json({ok:true,order:{id:String(existing._id),merchantTradeNo:existing.merchantTradeNo,amountUsdt:existing.amountUsdt,coinsToCredit:existing.coinsToCredit,status:existing.status,checkoutUrl:existing.checkoutUrl,qrContent:existing.qrContent,qrcodeLink:existing.qrcodeLink,expiresAt:existing.expiresAt}});
+ const recentPending=await BinancePayOrder.countDocuments({userId:req.userId,status:{$in:['creating','pending']},createdAt:{$gte:new Date(Date.now()-10*60*1000)}});
+ if(recentPending>=5)return res.status(429).json({error:'You already have several recent pending Binance Pay orders. Complete or wait for an existing order first.'});
  const merchantTradeNo='DP'+randomBytes(14).toString('hex').toUpperCase();
  const order:any=await BinancePayOrder.create({userId:req.userId,merchantTradeNo,idempotencyKey,amountUsdt:amount,coinsToCredit,currency:'USDT',status:'creating'});
  try{
