@@ -1,7 +1,7 @@
 import {Router,Request,Response,NextFunction} from 'express';
 import mongoose,{Schema,Types} from 'mongoose';
 import {createHmac} from 'node:crypto';
-import {getGiftSettings,getPlatformSettings} from './admin.js';
+import {getGiftSettings,getGuestSettings,getPlatformSettings} from './admin.js';
 
 type AuthRequest=Request&{userId?:Types.ObjectId;accountType?:string};
 type Middleware=(req:any,res:Response,next:NextFunction)=>unknown;
@@ -85,7 +85,7 @@ const LiveReportSchema=new Schema({
 const LiveReport=mongoose.models.DiscoverLiveReport||mongoose.model('DiscoverLiveReport',LiveReportSchema);
 
 function validId(value:string){return Types.ObjectId.isValid(value);}
-function liveKitConfigured(){return !!(process.env.LIVEKIT_URL&&process.env.LIVEKIT_API_KEY&&process.env.LIVEKIT_API_SECRET);}
+export function liveKitConfigured(){return !!(process.env.LIVEKIT_URL&&process.env.LIVEKIT_API_KEY&&process.env.LIVEKIT_API_SECRET);}
 function liveKitToken(identity:string,room:string,canPublish:boolean,ttlSeconds=600){
  const now=Math.floor(Date.now()/1000);
  const header=Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url');
@@ -94,7 +94,7 @@ function liveKitToken(identity:string,room:string,canPublish:boolean,ttlSeconds=
  const signature=createHmac('sha256',String(process.env.LIVEKIT_API_SECRET)).update(body).digest('base64url');
  return body+'.'+signature;
 }
-async function terminateLiveKitRoom(room:string){
+export async function terminateLiveKitRoom(room:string){
  if(!liveKitConfigured())return;
  const now=Math.floor(Date.now()/1000),apiKey=String(process.env.LIVEKIT_API_KEY),secret=String(process.env.LIVEKIT_API_SECRET);
  const header=Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url');
@@ -272,12 +272,13 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
  router.post('/ads/:id/impression',auth,async(req:AuthRequest,res)=>{const result=await AdCampaign.updateOne({_id:req.params.id,active:true},{$inc:{impressions:1}});return res.json({ok:result.modifiedCount===1});});
  router.post('/ads/:id/click',auth,async(req:AuthRequest,res)=>{const ad:any=await AdCampaign.findOneAndUpdate({_id:req.params.id,active:true},{$inc:{clicks:1}},{new:true}).select('targetUrl').lean();if(!ad)return res.status(404).json({error:'Ad not found'});return res.json({targetUrl:ad.targetUrl});});
 
- router.post('/live/rooms/:id/token',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
+ router.post('/live/rooms/:id/token',auth,async(req:AuthRequest,res)=>{
   if(!liveKitConfigured())return res.status(503).json({error:'LiveKit media server is not configured'});
   const roomId=String(req.params.id||'');if(!validId(roomId))return res.status(400).json({error:'Invalid live room'});
   const room:any=await LiveRoom.findOne({_id:roomId,status:'live',mediaProvider:'livekit'}).lean();
   if(!room||!room.mediaRoomId)return res.status(404).json({error:'Active LiveKit room not found'});
   const isHost=String(room.hostId)===String(req.userId);
+  if(req.accountType==='guest'){const settings:any=await getGuestSettings();const permission=isHost?'liveHosting':'liveViewing';if(!settings?.guestEnabled||settings?.permissions?.[permission]!==true)return res.status(403).json({error:'Guest LiveKit permission is disabled'});}
   if(!isHost){const participant=await LiveParticipant.exists({roomId:room._id,userId:req.userId,status:'joined'});if(!participant)return res.status(403).json({error:'Join the live room before requesting media access'});}
   const blocked=await Block.exists({$or:[{blockerId:req.userId,blockedId:room.hostId},{blockerId:room.hostId,blockedId:req.userId}]});
   if(blocked)return res.status(403).json({error:'Live media access is unavailable because one account has blocked the other'});
@@ -294,7 +295,7 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   const countMap=new Map(counts.map((row:any)=>[String(row._id),Number(row.count)]));
   const hosts:any[]=rooms.length?await User.find({_id:{$in:rooms.map(room=>room.hostId)}}).select('profile.displayName profile.avatarUrl profile.gender profile.country profile.isLive').lean():[];
   const hostMap=new Map(hosts.map((host:any)=>[String(host._id),host]));
-  return res.json({rooms:rooms.map(room=>{const host:any=hostMap.get(String(room.hostId));return{id:String(room._id),hostId:String(room.hostId),hostName:host?.profile?.displayName||'Discover host',hostAvatar:host?.profile?.avatarUrl||'',title:room.title,category:room.category,viewerCount:countMap.get(String(room._id))||0,startedAt:room.startedAt,mediaAvailable:false};})});
+  return res.json({rooms:rooms.map(room=>{const host:any=hostMap.get(String(room.hostId));return{id:String(room._id),hostId:String(room.hostId),hostName:host?.profile?.displayName||'Discover host',hostAvatar:host?.profile?.avatarUrl||'',title:room.title,category:room.category,viewerCount:countMap.get(String(room._id))||0,startedAt:room.startedAt,mediaAvailable:room.mediaProvider==='livekit'&&liveKitConfigured(),mediaProvider:room.mediaProvider};})});
  });
  router.post('/live/rooms',auth,guestPermission('liveHosting'),async(req:AuthRequest,res)=>{
   const platform:any=await getPlatformSettings();
