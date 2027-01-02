@@ -5,7 +5,7 @@ A discovery and communication platform for apps, websites, tools, communities an
 ## Modules
 - Discover: browse apps, websites, tools and categories.
 - Randoms: random discovery and interest-based matching.
-- Chat: private messaging, audio/video call controls and authenticated WebRTC signalling; production TURN relay and call recovery are still required.
+- Chat: private messaging, persistent MongoDB-backed group chat, authenticated real-time group messaging, and audio/video call controls with WebRTC signalling; production TURN relay and call recovery are still required.
 - Wallet: rewards, coins and transaction history (planned).
 - Me: profile and settings.
 - Live: room lifecycle, viewer presence and Admin moderation are implemented; LiveKit room tokens, browser media connection, reconnect status and Admin viewer removal are implemented; self-hosted server configuration and end-to-end network testing remain required.
