@@ -276,7 +276,7 @@ export default function App(){
        .sort((a,b)=>a.sentAt-b.sentAt);
      });
     }else if(data.type==='group:history'){
-     if(data.groupId===activeGroup?.id)setGroupMessages(Array.isArray(data.messages)?data.messages:[]);
+     setGroupMessages(Array.isArray(data.messages)?data.messages:[]);
     }else if(data.type==='group:message'&&data.message){
      setGroupMessages(old=>old.some(m=>m.id===data.message.id)?old:[...old,data.message].sort((x,y)=>new Date(x.createdAt).getTime()-new Date(y.createdAt).getTime()));
      setChatGroups(old=>old.map(g=>g.id===data.message.groupId?{...g,lastMessage:{text:data.message.text,senderId:data.message.senderId,createdAt:data.message.createdAt},lastMessageAt:data.message.createdAt}:g).sort((x,y)=>new Date(y.lastMessageAt).getTime()-new Date(x.lastMessageAt).getTime()));
@@ -558,7 +558,6 @@ export default function App(){
   </button>)}
   {!chatGroups.length&&<p className="muted">No group conversations yet.</p>}
  </section>}
- <div className="sectionhead">
  <div className="sectionhead">
   <div><p className="eyebrow">PRIVATE MESSAGES</p><h2>Your conversations</h2></div>
   <span className="muted">{chatPeers.length} chats</span>
