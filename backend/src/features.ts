@@ -22,7 +22,7 @@ const GiftEvent=mongoose.models.DiscoverGiftEvent||mongoose.model('DiscoverGiftE
 const GuestCoinTransactionSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},amount:{type:Number,required:true},balanceAfter:{type:Number,required:true},type:{type:String,enum:['gift_sent','admin_credit','admin_debit'],required:true},referenceId:{type:String,default:''},description:{type:String,required:true,maxlength:300},idempotencyKey:{type:String,required:true}},{timestamps:true,collection:'discoverguestcointransactions'});
 GuestCoinTransactionSchema.index({userId:1,idempotencyKey:1},{unique:true});
 const GuestCoinTransaction=mongoose.models.DiscoverGuestCoinTransaction||mongoose.model('DiscoverGuestCoinTransaction',GuestCoinTransactionSchema);
-const NotificationSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},actorId:{type:Schema.Types.ObjectId,required:true},type:{type:String,enum:['new_follower'],required:true},message:{type:String,required:true,maxlength:200},readAt:{type:Date,default:null}},{timestamps:true,collection:'discovernotifications'});
+const NotificationSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},actorId:{type:Schema.Types.ObjectId,required:true},type:{type:String,enum:['new_follower','gift_received','live_event_started','live_started'],required:true},message:{type:String,required:true,maxlength:200},readAt:{type:Date,default:null}},{timestamps:true,collection:'discovernotifications'});
 NotificationSchema.index({userId:1,createdAt:-1});
 const Notification=mongoose.models.DiscoverNotification||mongoose.model('DiscoverNotification',NotificationSchema);
 const BlockSchema=new Schema({blockerId:{type:Schema.Types.ObjectId,required:true},blockedId:{type:Schema.Types.ObjectId,required:true}},{timestamps:true,collection:'discoverblocks'});
@@ -258,6 +258,7 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
    await GiftEvent.updateOne({_id:event._id},{$set:{settlementStatus:'settled',diamondReward}});
   }
   event=await GiftEvent.findById(event._id).lean();
+  await Notification.create({userId:recipientId,actorId:req.userId,type:'gift_received',message:'sent you '+quantity+' '+gift.name+' gift'+(quantity===1?'':'s')+'.'});
   return res.status(201).json({ok:true,gift:event});
  });
  router.get('/gifts/received',auth,async(req:AuthRequest,res)=>{
@@ -352,6 +353,8 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
    if(liveKitConfigured()){room.mediaRoomId='discover-'+String(room._id);await room.save();}
    event.status='live';event.roomId=room._id;event.startedAt=new Date();await event.save();
    await User.updateOne({_id:req.userId},{$set:{'profile.isLive':true}});
+   const followers=await Follow.find({followingId:req.userId}).select('followerId').limit(500).lean();
+   if(followers.length)await Notification.insertMany(followers.map((follow:any)=>({userId:follow.followerId,actorId:req.userId,type:'live_event_started',message:'started a live event: '+event.title})),{ordered:false});
    return res.status(201).json({ok:true,eventId:String(event._id),room:{id:String(room._id),hostId:String(req.userId),hostName:host.profile?.displayName||'Host',hostAvatar:host.profile?.avatarUrl||'',title:room.title,category:room.category,viewerCount:0,startedAt:room.startedAt,mediaAvailable:liveKitConfigured(),mediaProvider:liveKitConfigured()?'livekit':'not_configured'},notice:liveKitConfigured()?'Event started. Connect your camera and microphone to begin broadcasting.':'Event started, but LiveKit media is not configured.'});
   }catch(error){if(createdRoom){await LiveRoom.updateOne({_id:createdRoom._id,status:'live'},{$set:{status:'ended',endedAt:new Date(),endedBy:'system:event_start_rollback'}});if(createdRoom.mediaRoomId){try{await terminateLiveKitRoom(createdRoom.mediaRoomId);}catch{}}}await LiveEvent.updateOne({_id:event._id,status:{$in:['starting','live']}},{$set:{status:'scheduled',roomId:null,startedAt:null}});console.error('[LIVE EVENT START ERROR]',error);return res.status(500).json({error:error instanceof Error?error.message:'Could not start live event'});}
  });
@@ -379,6 +382,8 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   const room=await LiveRoom.create({hostId:req.userId,title,category,status:'live',mediaProvider:liveKitConfigured()?'livekit':'not_configured',mediaRoomId:''});
   if(liveKitConfigured()){room.mediaRoomId='discover-'+String(room._id);await room.save();}
   await User.updateOne({_id:req.userId},{$set:{'profile.isLive':true}});
+  const followers=await Follow.find({followingId:req.userId}).select('followerId').limit(500).lean();
+  if(followers.length)await Notification.insertMany(followers.map((follow:any)=>({userId:follow.followerId,actorId:req.userId,type:'live_started',message:'started a live room: '+title})),{ordered:false});
   return res.status(201).json({room:{id:String(room._id),hostId:String(req.userId),hostName:host.profile?.displayName||'Host',title:room.title,category:room.category,viewerCount:0,startedAt:room.startedAt,mediaAvailable:liveKitConfigured(),mediaProvider:liveKitConfigured()?'livekit':'not_configured'},notice:liveKitConfigured()?'LiveKit room created. Connect your camera and microphone to start broadcasting.':'Room created. LiveKit server credentials are not configured, so media broadcast is unavailable.'});
  });
  router.post('/live/rooms/:id/join',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
