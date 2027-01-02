@@ -1,5 +1,6 @@
 import {Router,Request,Response,NextFunction} from 'express';
 import mongoose,{Schema,Types} from 'mongoose';
+import {createHmac} from 'node:crypto';
 import {getGiftSettings,getPlatformSettings} from './admin.js';
 
 type AuthRequest=Request&{userId?:Types.ObjectId;accountType?:string};
@@ -84,6 +85,25 @@ const LiveReportSchema=new Schema({
 const LiveReport=mongoose.models.DiscoverLiveReport||mongoose.model('DiscoverLiveReport',LiveReportSchema);
 
 function validId(value:string){return Types.ObjectId.isValid(value);}
+function liveKitConfigured(){return !!(process.env.LIVEKIT_URL&&process.env.LIVEKIT_API_KEY&&process.env.LIVEKIT_API_SECRET);}
+function liveKitToken(identity:string,room:string,canPublish:boolean,ttlSeconds=600){
+ const now=Math.floor(Date.now()/1000);
+ const header=Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url');
+ const payload=Buffer.from(JSON.stringify({iss:process.env.LIVEKIT_API_KEY,sub:identity,nbf:now-5,iat:now,exp:now+ttlSeconds,video:{roomJoin:true,room,canPublish,canSubscribe:true,canPublishData:canPublish}})).toString('base64url');
+ const body=header+'.'+payload;
+ const signature=createHmac('sha256',String(process.env.LIVEKIT_API_SECRET)).update(body).digest('base64url');
+ return body+'.'+signature;
+}
+async function terminateLiveKitRoom(room:string){
+ if(!liveKitConfigured())return;
+ const now=Math.floor(Date.now()/1000),apiKey=String(process.env.LIVEKIT_API_KEY),secret=String(process.env.LIVEKIT_API_SECRET);
+ const header=Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url');
+ const payload=Buffer.from(JSON.stringify({iss:apiKey,sub:'discover-admin',nbf:now-5,iat:now,exp:now+60,video:{roomAdmin:true,room}})).toString('base64url');
+ const body=header+'.'+payload,token=body+'.'+createHmac('sha256',secret).update(body).digest('base64url');
+ const base=String(process.env.LIVEKIT_URL).replace(/^ws/i,'http').replace(/\/$/,'');
+ const response=await fetch(base+'/twirp/livekit.RoomService/DeleteRoom',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({room})});
+ if(!response.ok&&response.status!==404)throw new Error('LiveKit room termination failed: '+response.status);
+}
 export default function createFeatureRouter(auth:Middleware,guestPermission:(key:string)=>Middleware){
  const router=Router();
  router.get('/follows/:userId/status',auth,async(req:AuthRequest,res)=>{
@@ -252,6 +272,18 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
  router.post('/ads/:id/impression',auth,async(req:AuthRequest,res)=>{const result=await AdCampaign.updateOne({_id:req.params.id,active:true},{$inc:{impressions:1}});return res.json({ok:result.modifiedCount===1});});
  router.post('/ads/:id/click',auth,async(req:AuthRequest,res)=>{const ad:any=await AdCampaign.findOneAndUpdate({_id:req.params.id,active:true},{$inc:{clicks:1}},{new:true}).select('targetUrl').lean();if(!ad)return res.status(404).json({error:'Ad not found'});return res.json({targetUrl:ad.targetUrl});});
 
+ router.post('/live/rooms/:id/token',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
+  if(!liveKitConfigured())return res.status(503).json({error:'LiveKit media server is not configured'});
+  const roomId=String(req.params.id||'');if(!validId(roomId))return res.status(400).json({error:'Invalid live room'});
+  const room:any=await LiveRoom.findOne({_id:roomId,status:'live',mediaProvider:'livekit'}).lean();
+  if(!room||!room.mediaRoomId)return res.status(404).json({error:'Active LiveKit room not found'});
+  const isHost=String(room.hostId)===String(req.userId);
+  if(!isHost){const participant=await LiveParticipant.exists({roomId:room._id,userId:req.userId,status:'joined'});if(!participant)return res.status(403).json({error:'Join the live room before requesting media access'});}
+  const blocked=await Block.exists({$or:[{blockerId:req.userId,blockedId:room.hostId},{blockerId:room.hostId,blockedId:req.userId}]});
+  if(blocked)return res.status(403).json({error:'Live media access is unavailable because one account has blocked the other'});
+  const wsUrl=String(process.env.LIVEKIT_URL);
+  return res.json({url:wsUrl,token:liveKitToken(String(req.userId),room.mediaRoomId,isHost),role:isHost?'host':'viewer',expiresIn:600});
+ });
  router.get('/live/rooms',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
   await LiveParticipant.updateMany({status:'joined',lastSeenAt:{$lt:new Date(Date.now()-90000)}},{$set:{status:'left',leftAt:new Date()}});
   const platform:any=await getPlatformSettings();
@@ -273,9 +305,10 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   if(existing)return res.status(409).json({error:'You already have an active live room'});
   const host:any=await User.findById(req.userId).select('_id profile.displayName profile.avatarUrl');
   if(!host)return res.status(404).json({error:'Host account not found'});
-  const room=await LiveRoom.create({hostId:req.userId,title,category,status:'live',mediaProvider:'not_configured'});
+  const room=await LiveRoom.create({hostId:req.userId,title,category,status:'live',mediaProvider:liveKitConfigured()?'livekit':'not_configured',mediaRoomId:''});
+  if(liveKitConfigured()){room.mediaRoomId='discover-'+String(room._id);await room.save();}
   await User.updateOne({_id:req.userId},{$set:{'profile.isLive':true}});
-  return res.status(201).json({room:{id:String(room._id),hostId:String(req.userId),hostName:host.profile?.displayName||'Host',title:room.title,category:room.category,viewerCount:0,startedAt:room.startedAt,mediaAvailable:false},notice:'Room created. Live media provider is not configured, so video/audio broadcast is unavailable.'});
+  return res.status(201).json({room:{id:String(room._id),hostId:String(req.userId),hostName:host.profile?.displayName||'Host',title:room.title,category:room.category,viewerCount:0,startedAt:room.startedAt,mediaAvailable:liveKitConfigured(),mediaProvider:liveKitConfigured()?'livekit':'not_configured'},notice:liveKitConfigured()?'LiveKit room created. Connect your camera and microphone to start broadcasting.':'Room created. LiveKit server credentials are not configured, so media broadcast is unavailable.'});
  });
  router.post('/live/rooms/:id/join',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
   const roomId=String(req.params.id||'');
@@ -289,7 +322,7 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   if(blocked)return res.status(403).json({error:'You cannot join this room because one account has blocked the other'});
   await LiveParticipant.findOneAndUpdate({roomId:room._id,userId:req.userId},{$set:{status:'joined',joinedAt:new Date(),lastSeenAt:new Date(),leftAt:null}},{upsert:true,new:true,setDefaultsOnInsert:true});
   const viewerCount=await LiveParticipant.countDocuments({roomId:room._id,status:'joined'});
-  return res.json({ok:true,room:{id:String(room._id),hostId:String(room.hostId),title:room.title,category:room.category,viewerCount,mediaAvailable:false},notice:'Viewer presence is active; media playback is unavailable until a streaming provider is configured.'});
+  return res.json({ok:true,room:{id:String(room._id),hostId:String(room.hostId),title:room.title,category:room.category,viewerCount,mediaAvailable:room.mediaProvider==='livekit'&&liveKitConfigured(),mediaProvider:room.mediaProvider},notice:room.mediaProvider==='livekit'&&liveKitConfigured()?'Joined. Connecting to live media…':'Viewer presence is active; media playback is unavailable until a streaming provider is configured.'});
  });
  router.post('/live/rooms/:id/heartbeat',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
   const roomId=String(req.params.id||'');if(!validId(roomId))return res.status(400).json({error:'Invalid live room'});
@@ -308,6 +341,7 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   const room:any=await LiveRoom.findOneAndUpdate({_id:roomId,hostId:req.userId,status:'live'},{$set:{status:'ended',endedAt:new Date(),endedBy:String(req.userId)}},{new:true});
   if(!room)return res.status(404).json({error:'Active room not found or you are not the host'});
   await Promise.all([User.updateOne({_id:req.userId},{$set:{'profile.isLive':false}}),LiveParticipant.updateMany({roomId:room._id,status:'joined'},{$set:{status:'left',leftAt:new Date()}})]);
+  if(room.mediaProvider==='livekit'&&room.mediaRoomId){try{await terminateLiveKitRoom(room.mediaRoomId);}catch(error){console.error('[LIVEKIT ROOM TERMINATION]',error);return res.status(502).json({error:'Room ended in Discover, but LiveKit media termination failed. Contact support.'});}}
   return res.json({ok:true,roomId:String(room._id)});
  });
  router.post('/live/rooms/:id/report',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
