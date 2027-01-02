@@ -51,6 +51,12 @@ All Guest permissions default to disabled. Settings are checked by the backend, 
 
 Usage counters are stored in MongoDB with expiry and are not reset by restarting the backend. Daily counters use UTC day boundaries.
 
+## Customer support
+
+- Users can create support tickets with a subject, category and message, view their ticket history and continue the conversation until a ticket is closed.
+- Admin and Staff support queue: `GET /api/admin/support/tickets`, `GET /api/admin/support/tickets/:id/messages`, `POST /api/admin/support/tickets/:id/messages` and `PATCH /api/admin/support/tickets/:id` for replies and status changes. Staff permissions are `support:view`, `support:reply` and `support:manage`.
+- Ticket messages are persisted in MongoDB with user/admin/staff sender identity and timestamps.
+
 ## Profile privacy
 
 - `GET /api/profile/privacy` and `PATCH /api/profile/privacy` let a full account choose public, followers-only or private profile visibility, and opt out of being recorded in other users' profile-visit history.
