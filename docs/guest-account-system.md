@@ -78,6 +78,11 @@ Usage counters are stored in MongoDB with expiry and are not reset by restarting
 - `GET /api/platform/config` provides the public client configuration; `GET /api/admin/platform-settings` and `PUT /api/admin/platform-settings` are permission-controlled Admin endpoints. Staff permissions are `platform:view` and `platform:manage`.
 - Authenticated APIs enforce disabled modules server-side. Chat WebSocket authentication also checks Chat and maintenance settings. Admin Panel remains available during maintenance mode.
 
+## Diamond wallet
+
+- Normal users have a separate Diamond balance and Diamond transaction history in the Wallet. Admin/Staff with `diamonds:adjust` can credit or debit Diamonds with a reason and idempotency key through `PATCH /api/admin/users/:id/diamonds`.
+- Diamond balances are not interchangeable with Coins. Automatic Diamond earnings from gifts and creator settlement remain pending until the conversion/share policy is finalized.
+
 ## Coin withdrawal
 
 - Admin controls withdrawals through `GET /api/admin/withdrawal-settings`, `PUT /api/admin/withdrawal-settings`, `GET /api/admin/withdrawals` and `PATCH /api/admin/withdrawals/:id`.
