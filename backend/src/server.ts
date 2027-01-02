@@ -11,7 +11,7 @@ import adminRouter,{setAdminUserDeletionHook,getGuestSettings,getRewardSettings,
 import {encryptPayoutAccount,decryptPayoutAccount,payoutEncryptionConfigured} from './secure.js';
 import createFeatureRouter,{recordProfileVisit} from './features.js';
 import mongoose,{Schema,Types} from 'mongoose';
-import {randomBytes,randomInt,scrypt as scryptCallback,timingSafeEqual,createHash} from 'node:crypto';
+import {randomBytes,randomInt,scrypt as scryptCallback,timingSafeEqual,createHash,createHmac,verify as verifySignature} from 'node:crypto';
 import {promisify} from 'node:util';
 const scrypt=promisify(scryptCallback);
 const app=express();
@@ -49,7 +49,7 @@ const upload=multer({
 });
 app.use('/api/uploads',express.static(uploadDir,{maxAge:'7d',immutable:true}));
 app.use(cors());
-app.use(express.json({limit:'1mb'}));
+app.use(express.json({limit:'1mb',verify:(req:any,_res,buffer)=>{req.rawBody=buffer.toString('utf8');}}));
 app.use('/api/admin',adminRouter);
 const UserSchema=new Schema({email:{type:String,unique:true,sparse:true,lowercase:true,trim:true},phone:{type:String,unique:true,sparse:true,trim:true},passwordHash:{type:String,required:false},accountType:{type:String,enum:['user','guest','staff','admin'],default:'user',index:true},profile:{displayName:{type:String,default:''},avatarUrl:{type:String,default:''},gender:{type:String,enum:['male','female','other'],default:'other'},country:{type:String,default:''},language:{type:String,default:''},bio:{type:String,default:''},audioCallRate:{type:Number,default:10,min:0,max:10000},videoCallRate:{type:Number,default:25,min:0,max:10000},birthday:{type:Date,default:null},level:{type:String,default:'Lv1'},isComplete:{type:Boolean,default:false}},verification:{status:{type:String,enum:['unverified','pending','verified','rejected'],default:'unverified',index:true},ordinaryPhotoPath:{type:String,default:''},livePhotoPath:{type:String,default:''},submittedAt:{type:Date,default:null},reviewedAt:{type:Date,default:null},reviewedBy:{type:String,default:''},reviewNote:{type:String,default:''}},contactVerification:{emailVerified:{type:Boolean,default:false},phoneVerified:{type:Boolean,default:false},firstRewardClaimed:{type:Boolean,default:false}},referralCode:{type:String,unique:true,sparse:true,uppercase:true,trim:true,index:true},referredBy:{type:Schema.Types.ObjectId,default:null,index:true},referredByAgent:{type:Schema.Types.ObjectId,default:null,index:true},referralCount:{type:Number,default:0,min:0},isActive:{type:Boolean,default:true},banUntil:{type:Date,default:null},banReason:{type:String,default:''},guestExpiresAt:{type:Date,default:null,index:true},coinBalance:{type:Number,default:0},diamondBalance:{type:Number,default:0},diamondAppliedOps:{type:Schema.Types.Mixed,default:{}},coinAppliedOps:{type:Schema.Types.Mixed,default:{}}},{timestamps:true});
 
@@ -150,6 +150,25 @@ const CoinTransactionSchema=new Schema({
 },{timestamps:true});
 CoinTransactionSchema.index({userId:1,idempotencyKey:1},{unique:true});
 const CoinTransaction=mongoose.models.DiscoverCoinTransaction||mongoose.model('DiscoverCoinTransaction',CoinTransactionSchema);
+const BinancePayOrderSchema=new Schema({
+ userId:{type:Schema.Types.ObjectId,required:true,index:true},
+ merchantTradeNo:{type:String,required:true,unique:true,index:true},
+ idempotencyKey:{type:String,required:true},
+ amountUsdt:{type:Number,required:true,min:0.01},
+ coinsToCredit:{type:Number,required:true,min:1},
+ currency:{type:String,default:'USDT'},
+ status:{type:String,enum:['creating','pending','paid','closed','failed'],default:'creating',index:true},
+ prepayId:{type:String,default:'',index:true},
+ checkoutUrl:{type:String,default:''},
+ qrContent:{type:String,default:''},
+ qrcodeLink:{type:String,default:''},
+ expiresAt:{type:Date,default:null},
+ transactionId:{type:String,default:''},
+ paidAt:{type:Date,default:null}
+},{timestamps:true,collection:'discoverbinancepayorders'});
+BinancePayOrderSchema.index({userId:1,idempotencyKey:1},{unique:true});
+BinancePayOrderSchema.index({transactionId:1},{unique:true,sparse:true});
+const BinancePayOrder=mongoose.models.DiscoverBinancePayOrder||mongoose.model('DiscoverBinancePayOrder',BinancePayOrderSchema);
 
 const CallSessionSchema=new Schema({
  callerId:{type:Schema.Types.ObjectId,required:true,index:true},recipientId:{type:Schema.Types.ObjectId,required:true,index:true},
@@ -333,7 +352,132 @@ app.post('/api/rewards/daily/claim',auth,async(req:AuthedRequest,res)=>{
 });
 
 
-app.get('/api/payments/settings',auth,async(_req,res)=>{const settings:any=await getPaymentSettings();return res.json({settings:{manualBdtEnabled:settings.manualBdtEnabled===true,coinsPerBdt:Number(settings.coinsPerBdt||0),minimumBdt:Number(settings.minimumBdt||0),maximumBdt:Number(settings.maximumBdt||0),methods:settings.methods||[],instructions:settings.instructions||''}});});
+app.get('/api/payments/settings',auth,async(_req,res)=>{const settings:any=await getPaymentSettings();return res.json({settings:{manualBdtEnabled:settings.manualBdtEnabled===true,coinsPerBdt:Number(settings.coinsPerBdt||0),minimumBdt:Number(settings.minimumBdt||0),maximumBdt:Number(settings.maximumBdt||0),methods:settings.methods||[],instructions:settings.instructions||'',binancePayEnabled:settings.binancePayEnabled===true&&!!process.env.BINANCE_PAY_API_KEY&&!!process.env.BINANCE_PAY_SECRET_KEY,binancePayConfigured:!!process.env.BINANCE_PAY_API_KEY&&!!process.env.BINANCE_PAY_SECRET_KEY,binancePayCoinsPerUsdt:Number(settings.binancePayCoinsPerUsdt||100),binancePayMinimumUsdt:Number(settings.binancePayMinimumUsdt||1),binancePayMaximumUsdt:Number(settings.binancePayMaximumUsdt||1000),binancePaySupportedCurrencies:settings.binancePaySupportedCurrencies||['USDT','USDC','BNB','BTC']}});});
+
+const BINANCE_PAY_HOST=(process.env.BINANCE_PAY_API_HOST||'https://bpay.binanceapi.com').replace(/\/$/,'');
+function binancePayConfigured(){return !!(process.env.BINANCE_PAY_API_KEY&&process.env.BINANCE_PAY_SECRET_KEY);}
+async function binancePayPost(path:string,payload:Record<string,unknown>={}){
+ if(!binancePayConfigured())throw new Error('Binance Pay API credentials are not configured');
+ const timestamp=String(Date.now()),nonce=randomBytes(16).toString('hex'),body=JSON.stringify(payload);
+ const signature=createHmac('sha512',String(process.env.BINANCE_PAY_SECRET_KEY)).update(timestamp+'\n'+nonce+'\n'+body+'\n').digest('hex').toUpperCase();
+ const response=await fetch(BINANCE_PAY_HOST+path,{method:'POST',headers:{'Content-Type':'application/json','BinancePay-Timestamp':timestamp,'BinancePay-Nonce':nonce,'BinancePay-Certificate-SN':String(process.env.BINANCE_PAY_API_KEY),'BinancePay-Signature':signature},body});
+ const result:any=await response.json().catch(()=>null);
+ if(!response.ok||!result||result.status!=='SUCCESS'||result.code!=='000000')throw new Error(String(result?.errorMessage||'Binance Pay request failed'));
+ return result;
+}
+let binanceNewCertificates=new Map<string,string>(),binanceNewCertificatesAt=0;
+let binanceLegacyCertificates=new Map<string,string>(),binanceLegacyCertificatesAt=0;
+async function loadBinanceCertificates(useNew:boolean,force=false){
+ const now=Date.now(),cache=useNew?binanceNewCertificates:binanceLegacyCertificates,loaded=useNew?binanceNewCertificatesAt:binanceLegacyCertificatesAt;
+ if(!force&&cache.size&&now-loaded<24*60*60*1000)return cache;
+ const result=await binancePayPost(useNew?'/binancepay/openapi/certificates-new':'/binancepay/openapi/certificates',{});
+ const next=new Map<string,string>();
+ for(const item of Array.isArray(result.data)?result.data:[])if(item?.certSerial&&item?.certPublic)next.set(String(item.certSerial),String(item.certPublic));
+ if(useNew){binanceNewCertificates=next;binanceNewCertificatesAt=now;}else{binanceLegacyCertificates=next;binanceLegacyCertificatesAt=now;}
+ return next;
+}
+async function verifyBinancePayWebhook(req:any){
+ const headers=req.headers||{},timestamp=String(headers['binancepay-timestamp']||''),nonce=String(headers['binancepay-nonce']||''),rawBody=String(req.rawBody||'');
+ if(!timestamp||!nonce||!rawBody||!/^\d{13}$/.test(timestamp)||Math.abs(Date.now()-Number(timestamp))>10*60*1000)return false;
+ const payload=timestamp+'\n'+nonce+'\n'+rawBody+'\n';
+ const newSerial=String(headers['binancepay-certificate-sn-new']||''),newSignature=String(headers['binancepay-signature-new']||'');
+ const oldSerial=String(headers['binancepay-certificate-sn']||''),oldSignature=String(headers['binancepay-signature']||'');
+ if(newSerial||newSignature){
+  if(!newSerial||!newSignature||!/^[A-F0-9]{32}$/.test(newSerial))return false;
+  let certs=binanceNewCertificates;
+  if(!certs.has(newSerial)&&Date.now()-binanceNewCertificatesAt>=60_000)certs=await loadBinanceCertificates(true,true);
+  if(!certs.has(newSerial))return false;
+  try{return verifySignature('RSA-SHA256',Buffer.from(payload),certs.get(newSerial)!,Buffer.from(newSignature,'base64'));}catch{return false;}
+ }
+ if(!oldSerial||!oldSignature)return false;
+ let certs=binanceLegacyCertificates;
+ if(!certs.has(oldSerial)&&Date.now()-binanceLegacyCertificatesAt>=60_000)certs=await loadBinanceCertificates(false,true);
+ if(!certs.has(oldSerial))return false;
+ try{return verifySignature('RSA-SHA256',Buffer.from(payload),certs.get(oldSerial)!,Buffer.from(oldSignature,'base64'));}catch{return false;}
+}
+async function settleBinancePayOrder(order:any,payment:any){
+ if(!order||order.status==='paid')return true;
+ const paidAmount=Number(payment.totalFee??payment.orderAmount),paidCurrency=String(payment.currency||'').toUpperCase();
+ if(!Number.isFinite(paidAmount)||Math.abs(paidAmount-Number(order.amountUsdt))>0.00000001||paidCurrency!==String(order.currency||'USDT'))return false;
+ const userId=order.userId,idempotencyKey='binance_pay_'+order.merchantTradeNo;
+ let ledger:any=await CoinTransaction.findOne({userId,idempotencyKey});
+ if(!ledger){
+  try{ledger=await CoinTransaction.create({userId,amount:order.coinsToCredit,balanceAfter:null,type:'recharge',reason:'Binance Pay crypto recharge',source:'binance_pay',actorType:'system',actorId:'binance_pay',idempotencyKey,status:'pending'});}
+  catch(error:any){if(error?.code!==11000)throw error;ledger=await CoinTransaction.findOne({userId,idempotencyKey});}
+ }
+ if(ledger?.status!=='completed'){
+  const marker='coinAppliedOps.'+idempotencyKey;
+  const updated:any=await User.findOneAndUpdate({_id:userId,[marker]:{$ne:true}},{$inc:{coinBalance:order.coinsToCredit},$set:{[marker]:true}},{new:true}).select('coinBalance').lean();
+  if(updated)await CoinTransaction.updateOne({userId,idempotencyKey},{$set:{balanceAfter:Number(updated.coinBalance||0),status:'completed'}});
+  else{
+   const current:any=await User.findById(userId).select('coinBalance coinAppliedOps').lean();
+   if(!current||current.coinAppliedOps?.[idempotencyKey]!==true)return false;
+   await CoinTransaction.updateOne({userId,idempotencyKey},{$set:{balanceAfter:Number(current.coinBalance||0),status:'completed'}});
+  }
+ }
+ order.status='paid';order.transactionId=String(payment.transactionId||order.transactionId||'');order.paidAt=new Date(Number(payment.transactTime)||Date.now());await order.save();
+ return true;
+}
+app.post('/api/payments/binance/webhook',async(req:any,res)=>{
+ try{
+  if(!await verifyBinancePayWebhook(req))return res.status(401).json({returnCode:'FAIL',returnMessage:'Invalid Binance Pay signature'});
+  const notice=req.body||{};
+  if(notice.bizType!=='PAY')return res.json({returnCode:'SUCCESS',returnMessage:null});
+  const payment=typeof notice.data==='string'?JSON.parse(notice.data):notice.data;
+  if(!payment?.merchantTradeNo)return res.status(400).json({returnCode:'FAIL',returnMessage:'Missing merchant order reference'});
+  const order:any=await BinancePayOrder.findOne({merchantTradeNo:String(payment.merchantTradeNo)});
+  if(!order)return res.status(404).json({returnCode:'FAIL',returnMessage:'Order not found'});
+  if(notice.bizStatus==='PAY_SUCCESS'){
+   const settled=await settleBinancePayOrder(order,payment);
+   if(!settled)return res.status(409).json({returnCode:'FAIL',returnMessage:'Payment details did not match the order'});
+  }else if(notice.bizStatus==='PAY_CLOSED'&&order.status==='pending'){order.status='closed';await order.save();}
+  return res.json({returnCode:'SUCCESS',returnMessage:null});
+ }catch(error){console.error('[BINANCE PAY WEBHOOK]',error);return res.status(500).json({returnCode:'FAIL',returnMessage:'Could not process notification'});}
+});
+app.post('/api/payments/binance/orders',auth,async(req:AuthedRequest,res)=>{
+ if(req.accountType==='guest')return res.status(403).json({error:'Guest accounts cannot recharge the normal wallet'});
+ const settings:any=await getPaymentSettings();
+ if(settings.binancePayEnabled!==true||!binancePayConfigured())return res.status(503).json({error:'Binance Pay recharge is not enabled'});
+ const amount=Number(req.body.amountUsdt),idempotencyKey=String(req.body.idempotencyKey||'');
+ if(!Number.isFinite(amount)||amount<Number(settings.binancePayMinimumUsdt)||amount>Number(settings.binancePayMaximumUsdt)||Math.round(amount*100)!==amount*100)return res.status(400).json({error:'USDT amount is outside the configured limits or has more than two decimals'});
+ if(!/^[a-f0-9-]{16,80}$/i.test(idempotencyKey))return res.status(400).json({error:'A valid idempotency key is required'});
+ const coinsToCredit=Math.floor(amount*Number(settings.binancePayCoinsPerUsdt));
+ if(!Number.isSafeInteger(coinsToCredit)||coinsToCredit<1||coinsToCredit>100000000)return res.status(400).json({error:'Configured USDT-to-Coin rate produces an invalid credit'});
+ const existing:any=await BinancePayOrder.findOne({userId:req.userId,idempotencyKey});
+ if(existing&&existing.status!=='failed')return res.json({ok:true,order:{id:String(existing._id),merchantTradeNo:existing.merchantTradeNo,amountUsdt:existing.amountUsdt,coinsToCredit:existing.coinsToCredit,status:existing.status,checkoutUrl:existing.checkoutUrl,qrContent:existing.qrContent,qrcodeLink:existing.qrcodeLink,expiresAt:existing.expiresAt}});
+ const merchantTradeNo='DP'+randomBytes(14).toString('hex').toUpperCase();
+ const order:any=await BinancePayOrder.create({userId:req.userId,merchantTradeNo,idempotencyKey,amountUsdt:amount,coinsToCredit,currency:'USDT',status:'creating'});
+ try{
+  const payload:any={env:{terminalType:'WEB'},merchantTradeNo,orderAmount:amount,currency:'USDT',description:'Discover Coin Recharge',goodsDetails:[{goodsType:'02',goodsCategory:'6000',referenceGoodsId:merchantTradeNo,goodsName:'Discover Coin Recharge',goodsDetail:coinsToCredit+' Discover Coins'}],supportPayCurrency:(settings.binancePaySupportedCurrencies||['USDT']).join(','),orderExpireTime:Date.now()+30*60*1000,passThroughInfo:merchantTradeNo};
+  const webhookUrl=String(process.env.BINANCE_PAY_WEBHOOK_URL||'').trim();
+  if(webhookUrl){const parsed=new URL(webhookUrl);if(parsed.protocol!=='https:')throw new Error('BINANCE_PAY_WEBHOOK_URL must use HTTPS');payload.webhookUrl=webhookUrl;}
+  const result=await binancePayPost('/binancepay/openapi/v3/order',payload),data=result.data||{};
+  const checkoutUrl=String(data.checkoutUrl||'');
+  if(!checkoutUrl||new URL(checkoutUrl).protocol!=='https:'||!new URL(checkoutUrl).hostname.endsWith('binance.com'))throw new Error('Binance Pay returned an invalid checkout URL');
+  order.prepayId=String(data.prepayId||'');order.checkoutUrl=checkoutUrl;order.qrContent=String(data.qrContent||'');order.qrcodeLink=String(data.qrcodeLink||'');order.expiresAt=data.expireTime?new Date(Number(data.expireTime)):new Date(Date.now()+30*60*1000);order.status='pending';await order.save();
+  return res.status(201).json({ok:true,order:{id:String(order._id),merchantTradeNo,amountUsdt:amount,coinsToCredit,status:order.status,checkoutUrl,qrContent:order.qrContent,qrcodeLink:order.qrcodeLink,expiresAt:order.expiresAt}});
+ }catch(error){order.status='failed';await order.save();console.error('[BINANCE PAY ORDER ERROR]',error);return res.status(502).json({error:error instanceof Error?error.message:'Could not create Binance Pay order'});}
+});
+app.get('/api/payments/binance/orders',auth,async(req:AuthedRequest,res)=>{
+ if(req.accountType==='guest')return res.status(403).json({error:'Guest accounts cannot recharge the normal wallet'});
+ const rows=await BinancePayOrder.find({userId:req.userId}).sort({createdAt:-1}).limit(30).lean();
+ return res.json({orders:rows.map((order:any)=>({id:String(order._id),merchantTradeNo:order.merchantTradeNo,amountUsdt:order.amountUsdt,coinsToCredit:order.coinsToCredit,status:order.status,checkoutUrl:order.checkoutUrl,expiresAt:order.expiresAt,createdAt:order.createdAt||null}))});
+});
+app.post('/api/payments/binance/orders/:id/refresh',auth,async(req:AuthedRequest,res)=>{
+ if(req.accountType==='guest')return res.status(403).json({error:'Guest accounts cannot recharge the normal wallet'});
+ const order:any=await BinancePayOrder.findOne({_id:req.params.id,userId:req.userId});
+ if(!order)return res.status(404).json({error:'Payment order not found'});
+ if(order.status==='pending'){
+  try{
+   const result=await binancePayPost('/binancepay/openapi/v2/order/query',{merchantTradeNo:order.merchantTradeNo}),data=result.data||{};
+   if(data.status==='PAID'){
+    if(!await settleBinancePayOrder(order,{...data,totalFee:data.orderAmount,currency:data.currency}))return res.status(409).json({error:'Binance payment amount or currency did not match this order'});
+   }else if(['CANCELED','ERROR','EXPIRED','FULL_REFUNDED','REFUNDED'].includes(String(data.status))){order.status='closed';await order.save();}
+  }catch(error){return res.status(502).json({error:error instanceof Error?error.message:'Could not verify Binance Pay order'});}
+ }
+ return res.json({ok:true,order:{id:String(order._id),merchantTradeNo:order.merchantTradeNo,amountUsdt:order.amountUsdt,coinsToCredit:order.coinsToCredit,status:order.status,checkoutUrl:order.checkoutUrl,expiresAt:order.expiresAt}});
+});
+
 app.get('/api/payments/recharges',auth,async(req:AuthedRequest,res)=>{if(req.accountType==='guest')return res.status(403).json({error:'Guest accounts cannot recharge the normal wallet'});const rows=await RechargeRequest.find({userId:req.userId}).sort({createdAt:-1}).limit(100).lean();return res.json({requests:rows.map((r:any)=>({id:String(r._id),method:r.method,amountBdt:r.amountBdt,coinsCredited:r.coinsCredited||0,status:r.status,transactionReference:decryptPayoutAccount(r.transactionReferenceEncrypted),reviewNote:r.reviewNote||'',createdAt:r.createdAt||null}))});});
 app.post('/api/payments/recharges',auth,async(req:AuthedRequest,res)=>{if(req.accountType==='guest')return res.status(403).json({error:'Guest accounts cannot recharge the normal wallet'});const settings:any=await getPaymentSettings();if(settings.manualBdtEnabled!==true)return res.status(403).json({error:'Manual BDT recharge is currently disabled'});const amountBdt=Number(req.body.amountBdt),method=String(req.body.method||''),senderAccount=String(req.body.senderAccount||'').trim(),transactionReference=String(req.body.transactionReference||'').trim(),idempotencyKey=String(req.body.idempotencyKey||'');if(!Number.isInteger(amountBdt)||amountBdt<Number(settings.minimumBdt)||amountBdt>Number(settings.maximumBdt))return res.status(400).json({error:'Recharge amount is outside the configured limits'});if(!Array.isArray(settings.methods)||!settings.methods.includes(method))return res.status(400).json({error:'This payment method is not enabled'});if(senderAccount.length<4||senderAccount.length>100||transactionReference.length<6||transactionReference.length>100)return res.status(400).json({error:'Enter valid sender account and transaction reference details'});if(!/^[a-f0-9-]{16,80}$/i.test(idempotencyKey))return res.status(400).json({error:'A valid idempotency key is required'});if(!payoutEncryptionConfigured())return res.status(503).json({error:'Payment detail encryption is not configured on the server'});const senderAccountEncrypted=encryptPayoutAccount(senderAccount),transactionReferenceEncrypted=encryptPayoutAccount(transactionReference);try{const request=await RechargeRequest.create({userId:req.userId,method,amountBdt,senderAccountEncrypted,transactionReferenceEncrypted,status:'pending',idempotencyKey});return res.status(201).json({ok:true,request:{id:String(request._id),amountBdt,method,status:'pending'}});}catch(error:any){if(error?.code===11000){const existing:any=await RechargeRequest.findOne({userId:req.userId,idempotencyKey}).lean();if(!existing)return res.status(409).json({error:'This payment transaction reference has already been submitted'});return res.json({ok:true,duplicate:true,request:{id:String(existing._id),amountBdt:existing.amountBdt,method:existing.method,status:existing.status}});}throw error;}});
 app.get('/api/withdrawals/eligibility',auth,async(req:AuthedRequest,res)=>{if(req.accountType==='guest')return res.status(403).json({error:'Guest accounts cannot withdraw coins'});const settings:any=await getWithdrawalSettings();const user:any=await User.findById(req.userId).select('coinBalance createdAt referralCount verification.status').lean();if(!user)return res.status(404).json({error:'Account not found'});const ageDays=Math.max(0,Math.floor((Date.now()-new Date(user.createdAt||Date.now()).getTime())/86400000));const checks=[{key:'enabled',label:'Withdrawals enabled',passed:settings.withdrawalsEnabled===true},{key:'profileVerification',label:'Profile verification approved',passed:settings.requireVerifiedProfile!==true||user.verification?.status==='verified'},{key:'accountAge',label:'Minimum account age',passed:ageDays>=Number(settings.minimumAccountAgeDays||0)},{key:'referrals',label:'Minimum referrals',passed:Number(user.referralCount||0)>=Number(settings.minimumReferralCount||0)},{key:'minimumBalance',label:'Minimum withdrawal balance',passed:Number(user.coinBalance||0)>=Number(settings.minimumCoins||0)}];return res.json({eligible:checks.every(c=>c.passed),balance:Number(user.coinBalance||0),settings:{minimumCoins:settings.minimumCoins,maximumCoins:settings.maximumCoins,feePercent:settings.feePercent},checks});});
