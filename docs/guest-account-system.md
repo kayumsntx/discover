@@ -43,7 +43,7 @@ All Guest permissions default to disabled. Settings are checked by the backend, 
 - `GET /api/features/blocks`, `POST /api/features/blocks/:userId` and `DELETE /api/features/blocks/:userId`: block list, block and unblock. Blocking removes follow relationships in both directions.
 - `POST /api/features/reports`: submit a report with a validated reason and optional details. A reporter can submit one report for the same user per 24 hours; reports are stored for Admin review.
 - Admin: `GET /api/admin/reports?status=open` lists reports; `PATCH /api/admin/reports/:id` updates review status (`reviewing`, `resolved`, `dismissed`) and can apply 24-hour, 7-day or permanent bans. Report review is controlled by `reports:view` and `reports:review` Staff permissions.
-- Admin Gift Management: `GET /api/admin/gifts` and `PUT /api/admin/gifts` manage the active virtual gift catalog and coin prices. Staff access uses `gifts:view` and `gifts:manage` permissions.
+- Admin Gift Management: `GET /api/admin/gifts` and `PUT /api/admin/gifts` manage the active virtual gift catalog and coin prices. `GET /api/admin/gifts/settings` and `PUT /api/admin/gifts/settings` configure the percentage of normal-user gift coin value credited to recipients as Diamonds. Staff access uses `gifts:view` and `gifts:manage` permissions.
 - `GET /api/features/gifts`, `POST /api/features/gifts/send` and `GET /api/features/gifts/received`: virtual gift catalog, sending and a sender-enriched gift inbox in Me. Gift recipient coin settlement is not enabled; gift costs are debited from the sender only. Sending checks both Gifts and Coins permissions. Gift costs are debited from the sender's own wallet.
 - `GET /api/features/wallet`: returns a separate Guest wallet and Guest coin ledger when the Coins permission is enabled. It never reads the normal `coinBalance`.
 - `GET /api/admin/guest-users` and `POST /api/admin/guest-wallets/:id/coins`: Super Admin-only Guest account overview and idempotency-protected Guest coin credit/debit.
@@ -112,7 +112,7 @@ Usage counters are stored in MongoDB with expiry and are not reset by restarting
 - Live streaming: ingest/delivery infrastructure, live rooms, comments/reactions, creator tools, moderation and replay controls. The platform toggle exists, but no streaming service is connected.
 - Payment provider integration: BDT recharge, provider callbacks/webhooks, refunds and reconciliation. Binance/USDT recharge remains paused pending legal/compliance confirmation in Bangladesh.
 - Automatic Agent commission accrual from eligible paid transactions; the current Agent ledger supports Admin adjustments only.
-- Gift recipient earnings/settlement and creator conversion rules; gift sender debit and received-gift history are implemented, but recipient payout is not.
+- Gift recipient Diamond earnings are configurable by Admin as a percentage of normal-user gift coin value; Guest gifts do not generate Diamonds. Cash conversion, creator settlement and payout rules are still pending.
 - Automated face/liveness verification; current profile verification is manual Admin review of uploaded ordinary and live photos.
 - Automated payout execution; withdrawals are manually approved/rejected/marked paid by Admin and no payout provider is connected.
 - Ad billing, campaign targeting and third-party ad network integration; campaign management and basic counters are implemented.
