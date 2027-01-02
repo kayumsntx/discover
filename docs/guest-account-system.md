@@ -83,6 +83,12 @@ Usage counters are stored in MongoDB with expiry and are not reset by restarting
 - `GET /api/platform/config` provides the public client configuration; `GET /api/admin/platform-settings` and `PUT /api/admin/platform-settings` are permission-controlled Admin endpoints. Staff permissions are `platform:view` and `platform:manage`.
 - Authenticated APIs enforce disabled modules server-side. Chat WebSocket authentication also checks Chat and maintenance settings. Admin Panel remains available during maintenance mode.
 
+## Manual BDT recharge
+
+- Admin can configure manual BDT recharge enablement, coins-per-BDT conversion, minimum/maximum BDT amounts, accepted methods (bKash/Nagad/bank) and payment instructions through `GET /api/admin/payments/settings` and `PUT /api/admin/payments/settings`.
+- Full users submit payment references through `POST /api/payments/recharges`; Admin reviews through `GET /api/admin/payments/recharges` and `PATCH /api/admin/payments/recharges/:id`. Approval credits Coins through the idempotent wallet ledger; rejection does not credit Coins.
+- This is manual proof/reference review only. No payment gateway, webhook or automatic transaction verification is connected. Binance/USDT recharge remains disabled pending compliance review.
+
 ## Diamond wallet
 
 - Normal users have a separate Diamond balance and Diamond transaction history in the Wallet. Admin/Staff with `diamonds:adjust` can credit or debit Diamonds with a reason and idempotency key through `PATCH /api/admin/users/:id/diamonds`.
