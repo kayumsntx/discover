@@ -230,7 +230,7 @@ async function canViewProfile(viewerId:any,target:any){
 }
 function publicUserId(user:any){return 'DC'+String(user._id).replace(/[^a-f0-9]/gi,'').toUpperCase();}
 function publicProfile(user:any){return {id:String(user._id),userId:publicUserId(user),displayName:user.profile.displayName,avatarUrl:user.profile.avatarUrl,accountKind:user.accountKind||'human',gender:user.profile.gender||'other',country:user.profile.country,language:user.profile.language,bio:user.profile.bio,audioCallRate:Number(user.profile.audioCallRate??10),videoCallRate:Number(user.profile.videoCallRate??25),level:user.profile.level,referralCode:user.referralCode||'',referralCount:Number(user.referralCount||0),verified:user.verification?.status==='verified',verificationStatus:user.verification?.status||'unverified',isOnline:false,isLive:false};}
-const databaseState=()=>({0:'disconnected',1:'connected',2:'connecting',3:'disconnecting'}[mongoose.connection.readyState]||'unknown');
+const databaseState=()=>{const states:Record<number,string>={0:'disconnected',1:'connected',2:'connecting',3:'disconnecting'};return states[mongoose.connection.readyState]||'unknown';};
 app.get('/api/health/live',(_req,res)=>res.json({status:'alive',service:'discover-api'}));
 app.get('/api/health/ready',(_req,res)=>{
  const ready=mongoose.connection.readyState===1;
