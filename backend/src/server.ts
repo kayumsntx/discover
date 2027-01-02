@@ -520,7 +520,7 @@ app.get('/api/randoms/matches',auth,guestPermission('randoms'),async(req:AuthedR
   const match:any={$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true},{_id:{$nin:[req.userId,...excluded,...blockedIds]}},{$or:[{'profile.visibility':{$in:['public',null]}},{_id:{$in:followed}}]}]};
   if(gender)match.$and.push({'profile.gender':gender});
   if(country)match.$and.push({'profile.country':country});
-  if(language)match.$and.push({'profile.language':{$regex:language.replace(/[.*+?^$|()\[\]{}\\]/g,'\\app.get('/api/randoms/profile',auth,'),$options:'i'}});
+  if(language){const safeLanguage=language.replace(/[.*+?^\${}()|[\]\\]/g,'\\$&');match.$and.push({'profile.language':{$regex:safeLanguage,$options:'i'}});}
   const candidates=await User.aggregate([{$match:match},{$sample:{size:100}},{$project:{profile:1,verification:1,referralCode:1,referralCount:1,accountKind:1}}]);
   const ownCountry=String(viewer.profile?.country||'').trim().toUpperCase(),ownLanguage=String(viewer.profile?.language||'').trim().toLowerCase();
   const ranked=candidates.map((candidate:any)=>{
