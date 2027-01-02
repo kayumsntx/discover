@@ -253,6 +253,7 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
  router.post('/ads/:id/click',auth,async(req:AuthRequest,res)=>{const ad:any=await AdCampaign.findOneAndUpdate({_id:req.params.id,active:true},{$inc:{clicks:1}},{new:true}).select('targetUrl').lean();if(!ad)return res.status(404).json({error:'Ad not found'});return res.json({targetUrl:ad.targetUrl});});
 
  router.get('/live/rooms',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
+  await LiveParticipant.updateMany({status:'joined',lastSeenAt:{$lt:new Date(Date.now()-90000)}},{$set:{status:'left',leftAt:new Date()}});
   const platform:any=await getPlatformSettings();
   if(platform.maintenanceMode||platform.liveEnabled!==true)return res.status(503).json({error:'Live streaming is currently disabled'});
   const rooms:any[]=await LiveRoom.find({status:'live'}).sort({startedAt:-1}).limit(100).lean();
