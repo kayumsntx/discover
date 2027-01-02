@@ -412,12 +412,12 @@ export default function App(){
  }
  async function createChatGroup(e:React.FormEvent){
   e.preventDefault();if(groupBusy)return;setGroupBusy(true);setGroupNotice('');
-  try{const memberIds=groupMemberIds.split(/[\\s,;]+/).map(v=>v.trim()).filter(Boolean);const r=await fetch(API+'/chat/groups',{method:'POST',headers,body:JSON.stringify({name:groupName,memberIds})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not create group');setChatGroups(old=>[d.group,...old.filter(g=>g.id!==d.group.id)]);setGroupName('');setGroupMemberIds('');setGroupNotice('Group created.');}
+  try{const memberIds=groupMemberIds.split(/[\s,;]+/).map(v=>v.trim()).filter(Boolean);const r=await fetch(API+'/chat/groups',{method:'POST',headers,body:JSON.stringify({name:groupName,memberIds})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not create group');setChatGroups(old=>[d.group,...old.filter(g=>g.id!==d.group.id)]);setGroupName('');setGroupMemberIds('');setGroupNotice('Group created.');}
   catch(e){setGroupNotice(e instanceof Error?e.message:'Could not create group');}finally{setGroupBusy(false);}
  }
  async function addGroupMembers(e:React.FormEvent){
   e.preventDefault();if(!activeGroup||groupBusy)return;setGroupBusy(true);setGroupNotice('');
-  try{const memberIds=groupInviteIds.split(/[\\s,;]+/).map(v=>v.trim()).filter(Boolean);const r=await fetch(API+'/chat/groups/'+activeGroup.id+'/members',{method:'POST',headers,body:JSON.stringify({memberIds})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not add members');setActiveGroup(d.group);setChatGroups(old=>old.map(g=>g.id===d.group.id?d.group:g));setGroupInviteIds('');setGroupNotice('Members added.');}
+  try{const memberIds=groupInviteIds.split(/[\s,;]+/).map(v=>v.trim()).filter(Boolean);const r=await fetch(API+'/chat/groups/'+activeGroup.id+'/members',{method:'POST',headers,body:JSON.stringify({memberIds})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not add members');setActiveGroup(d.group);setChatGroups(old=>old.map(g=>g.id===d.group.id?d.group:g));setGroupInviteIds('');setGroupNotice('Members added.');}
   catch(e){setGroupNotice(e instanceof Error?e.message:'Could not add members');}finally{setGroupBusy(false);}
  }
  function openGroup(group:ChatGroup){
