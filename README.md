@@ -10,7 +10,7 @@ A discovery and communication platform for apps, websites, tools, communities an
 - Me: profile and settings.
 - Live: room lifecycle, viewer presence, Admin moderation, scheduled events and Creator Studio controls are implemented; LiveKit room tokens, browser media connection, reconnect status, camera/microphone controls and Admin viewer removal are implemented; self-hosted server configuration and end-to-end network testing remain required.
 - Agents: referral attribution and automatic BDT commission accrual on approved referred-user manual BDT recharges; commission payout is still manual. See [Agent program and commission settlement](docs/AGENTS.md).
-- Notifications: persistent in-app follower notifications with authenticated 15-second refresh while signed in; browser push delivery and additional event types remain future work.
+- Notifications: persistent in-app notifications for new followers, received gifts and followed creators starting Live events/rooms, with authenticated 15-second refresh and read-state controls; browser push delivery remains future work.
 - Admin: platform settings, live moderation and operational controls.
 
 ## Development
