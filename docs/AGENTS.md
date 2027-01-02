@@ -28,3 +28,12 @@ If user coins are credited but commission settlement fails, the recharge approva
 ## Accounting note
 
 Commission balance is a BDT amount, not Discover Coins or Diamonds. Manual adjustments must therefore be entered in BDT. Do not convert the balance into withdrawable Coins without a separate approved conversion and payout policy.
+
+
+## Manual Agent commission payouts
+
+- Admin/Staff with `agents:manage` can record a payout after completing the BDT transfer outside Discover.
+- The Admin must provide the whole-BDT amount and the external transaction/reference ID. An optional note is retained in the commission ledger.
+- The amount is deducted from the Agent's BDT commission balance and recorded as a negative `agent_payout` ledger entry. Insufficient balances are rejected.
+- The endpoint is idempotent; retries with the same key do not deduct the balance twice. The ledger reference is the reconciliation evidence.
+- Discover does not send money, validate the external transfer, or integrate with a bank/MFS payout provider. Staff must verify the transfer before recording it.
