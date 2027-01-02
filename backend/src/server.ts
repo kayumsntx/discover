@@ -8,7 +8,7 @@ import {createServer} from 'node:http';
 import {WebSocketServer,WebSocket} from 'ws';
 import cors from 'cors';
 import adminRouter,{setAdminUserDeletionHook,getGuestSettings} from './admin.js';
-import createFeatureRouter from './features.js';
+import createFeatureRouter,{recordProfileVisit} from './features.js';
 import mongoose,{Schema,Types} from 'mongoose';
 import {randomBytes,randomInt,scrypt as scryptCallback,timingSafeEqual,createHash} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -441,6 +441,8 @@ app.get('/api/profiles/:id',auth,guestPermission('profileViewing'),async(req:Aut
   if(req.accountType==='guest'){
     const settings:any=await getGuestSettings();
     if(!await consumeGuestProfiles(req.userId!,1,Number(settings.maxProfilesPerDay)||0))return res.status(429).json({error:'Daily Guest profile viewing limit reached'});
+  }else if(user.accountType!=='guest'){
+    await recordProfileVisit(String(req.userId),String(user._id));
   }
   res.json({profile:publicProfile(user)});
 });
