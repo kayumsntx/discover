@@ -85,7 +85,7 @@ Usage counters are stored in MongoDB with expiry and are not reset by restarting
 
 ## Manual BDT recharge
 
-- Admin can configure manual BDT recharge enablement, coins-per-BDT conversion, minimum/maximum BDT amounts, accepted methods (bKash/Nagad/bank) and payment instructions through `GET /api/admin/payments/settings` and `PUT /api/admin/payments/settings`.
+- Admin can configure manual BDT recharge enablement, coins-per-BDT conversion, minimum/maximum BDT amounts, accepted methods (bKash/Nagad/bank) and payment instructions. Sender account and transaction reference details are encrypted at rest with `DISCOVER_PAYOUT_ENCRYPTION_KEY` through `GET /api/admin/payments/settings` and `PUT /api/admin/payments/settings`.
 - Full users submit payment references through `POST /api/payments/recharges`; Admin reviews through `GET /api/admin/payments/recharges` and `PATCH /api/admin/payments/recharges/:id`. Approval credits Coins through the idempotent wallet ledger; rejection does not credit Coins.
 - This is manual proof/reference review only. No payment gateway, webhook or automatic transaction verification is connected. Binance/USDT recharge remains disabled pending compliance review.
 
