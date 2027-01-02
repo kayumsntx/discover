@@ -8,7 +8,7 @@ A discovery and communication platform for apps, websites, tools, communities an
 - Chat: private messaging, audio/video call controls and authenticated WebRTC signalling; production TURN relay and call recovery are still required.
 - Wallet: rewards, coins and transaction history (planned).
 - Me: profile and settings.
-- Live: room lifecycle, viewer presence and Admin moderation are implemented; media streaming provider integration remains pending.
+- Live: room lifecycle, viewer presence and Admin moderation are implemented; LiveKit room token and browser media connection integration are implemented; self-hosted server configuration and end-to-end network testing remain required.
 - Admin: platform settings, live moderation and operational controls.
 
 ## Development
@@ -38,3 +38,8 @@ See [Calling protocol](docs/CALLING.md) for event payloads and current limitatio
 ## Live streaming control plane
 
 The Live module supports room creation, active-room discovery, viewer join/leave and heartbeat presence, host room termination, user reports, and Admin/Staff moderation. Room and viewer state is persisted in MongoDB. The current implementation intentionally reports `mediaAvailable: false`: it does not ingest, encode, relay, or play live audio/video. Configure and test a media server/provider (including authenticated ingest/playback credentials, moderation hooks, and network capacity) before enabling actual broadcasting.
+
+
+## LiveKit self-hosted media
+
+Set `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` in the backend environment to enable actual LiveKit audio/video. See [Live streaming and LiveKit setup](docs/LIVE.md). Never commit the API secret. The frontend uses the official LiveKit browser SDK from jsDelivr.
