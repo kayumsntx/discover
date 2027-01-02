@@ -110,6 +110,7 @@ export default function Admin(){
  const [guestAccounts,setGuestAccounts]=useState<GuestAccount[]>([]);
  const [guestWalletId,setGuestWalletId]=useState(''),[guestCoinAmount,setGuestCoinAmount]=useState(''),[guestCoinReason,setGuestCoinReason]=useState(''),[guestCoinKey,setGuestCoinKey]=useState(''),[guestCoinBusy,setGuestCoinBusy]=useState(false);
  const [stats,setStats]=useState({totalUsers:0,activeUsers:0,bannedUsers:0});
+ const [opsHealth,setOpsHealth]=useState({status:'unknown',database:'unknown',uptimeSeconds:0,nodeVersion:'',memoryMb:{rss:0,heapUsed:0,heapTotal:0},integrations:{liveKitConfigured:false,binancePayConfigured:false,binancePayEnabled:false,payoutEncryptionConfigured:false}});
  const [users,setUsers]=useState<AdminUser[]>([]);
  const [verificationRequests,setVerificationRequests]=useState<VerificationRequest[]>([]);
  const [reports,setReports]=useState<UserReport[]>([]);
@@ -215,8 +216,9 @@ export default function Admin(){
   setError('');
   try{
    if(can('overview:view')){
-    const d=await request('/overview');
+    const [d,health]=await Promise.all([request('/overview'),request('/operations/health')]);
     setStats({totalUsers:d.totalUsers||0,activeUsers:d.activeUsers||0,bannedUsers:d.bannedUsers||0});
+    if(health)setOpsHealth(health);
    }
    if(can('users:view')){
     const u=await request('/users');
@@ -463,6 +465,7 @@ export default function Admin(){
      <article><small>ACTIVE USERS</small><strong>{stats.activeUsers.toLocaleString()}</strong><span>Currently allowed</span></article>
      <article><small>BANNED USERS</small><strong>{stats.bannedUsers.toLocaleString()}</strong><span>Restricted accounts</span></article>
     </div>
+    <section className="admin-panel admin-operations-health"><div className="admin-staff-heading"><div><h2>System health</h2><p>Runtime and integration readiness. Secrets and credential values are never displayed.</p></div><span className={opsHealth.status==='healthy'?'status-on':'status-off'}>{opsHealth.status}</span></div><div className="admin-cards"><article><small>DATABASE</small><strong>{opsHealth.database}</strong><span>MongoDB connection</span></article><article><small>UPTIME</small><strong>{Math.floor(opsHealth.uptimeSeconds/3600)}h {Math.floor((opsHealth.uptimeSeconds%3600)/60)}m</strong><span>{opsHealth.nodeVersion}</span></article><article><small>MEMORY</small><strong>{opsHealth.memoryMb.rss} MB</strong><span>RSS · heap {opsHealth.memoryMb.heapUsed}/{opsHealth.memoryMb.heapTotal} MB</span></article></div><div className="admin-modules"><span>LiveKit: {opsHealth.integrations.liveKitConfigured?'Configured':'Not configured'}</span><span>Binance Pay credentials: {opsHealth.integrations.binancePayConfigured?'Configured':'Not configured'}</span><span>Binance Pay: {opsHealth.integrations.binancePayEnabled?'Enabled':'Disabled'}</span><span>Payout encryption: {opsHealth.integrations.payoutEncryptionConfigured?'Configured':'Not configured'}</span></div></section>
     <section className="admin-panel"><h2>Management modules</h2><p>Platform modules, moderation, rewards, withdrawals, Agent management and customer support are now configurable here.</p>
      <div className="admin-modules"><span>Advertisement control</span><span>Coin & Diamond wallets</span><span>Gift catalog & rewards</span><span>Agent & referral management</span><span>AI / Official accounts</span><span>User reports & moderation</span><span>Customer support</span><span>Withdrawal review</span><span>Platform controls</span><span>Analytics & audit logs</span><span>Manual BDT payment review</span><span>Live moderation (streaming pending)</span></div>
     </section>
