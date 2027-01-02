@@ -18,7 +18,7 @@ The Admin Panel Live Moderation section lists active rooms and pending reports. 
 
 ## Storage and safeguards
 
-Room, participant presence, and report records are persisted in MongoDB. A host can have only one active room according to the application check. Presence heartbeats refresh every 20 seconds from the client; stale presence cleanup and distributed concurrency locking remain follow-up hardening tasks. Viewer access checks the platform Live toggle and block relationships.
+Room, participant presence, and report records are persisted in MongoDB. A host can have only one active room according to the application check. Presence heartbeats refresh every 20 seconds from the client; stale viewer presence is expired during room-list refresh after 90 seconds without a heartbeat. Distributed concurrency locking remains a follow-up hardening task. Viewer access checks the platform Live toggle and block relationships.
 
 ## Media provider is not configured
 
