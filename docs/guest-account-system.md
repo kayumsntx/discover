@@ -72,7 +72,7 @@ Usage counters are stored in MongoDB with expiry and are not reset by restarting
 
 - Admin controls withdrawals through `GET /api/admin/withdrawal-settings`, `PUT /api/admin/withdrawal-settings`, `GET /api/admin/withdrawals` and `PATCH /api/admin/withdrawals/:id`.
 - Settings include global enable/disable, minimum/maximum coins, fee percentage, minimum account age, minimum referral count and an optional requirement for Admin-approved profile verification. This is the existing manual profile-verification workflow, not automated face/liveness detection.
-- Users use `GET /api/withdrawals/eligibility`, `GET /api/withdrawals` and `POST /api/withdrawals`. Request submission reserves coins; Admin rejection refunds them through the coin ledger. Admin can approve, reject/refund or mark an approved request paid. Marking paid is a manual record only; no payout provider is connected.
+- Users use `GET /api/withdrawals/eligibility`, `GET /api/withdrawals` and `POST /api/withdrawals`. Request submission reserves coins; Admin rejection refunds them through the coin ledger. Payout account details are AES-256-GCM encrypted at rest; `DISCOVER_PAYOUT_ENCRYPTION_KEY` must be configured as 64 hexadecimal characters before Admin can enable withdrawals. Admin can approve, reject/refund or mark an approved request paid. Marking paid is a manual record only; no payout provider is connected.
 
 ## Agent program
 
