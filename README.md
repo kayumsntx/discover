@@ -9,7 +9,7 @@ A discovery and communication platform for apps, websites, tools, communities an
 - Wallet: rewards, coins and transaction history (planned).
 - Me: profile and settings.
 - Live: room lifecycle, viewer presence and Admin moderation are implemented; LiveKit room tokens, browser media connection, reconnect status and Admin viewer removal are implemented; self-hosted server configuration and end-to-end network testing remain required.
-- Agents: referral attribution and automatic BDT commission accrual on approved referred-user manual BDT recharges; commission payout is still manual.
+- Agents: referral attribution and automatic BDT commission accrual on approved referred-user manual BDT recharges; commission payout is still manual. See [Agent program and commission settlement](docs/AGENTS.md).
 - Admin: platform settings, live moderation and operational controls.
 
 ## Development
