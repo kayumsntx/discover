@@ -32,6 +32,18 @@ const Block=mongoose.models.DiscoverBlock||mongoose.model('DiscoverBlock',BlockS
 const ReportSchema=new Schema({reporterId:{type:Schema.Types.ObjectId,required:true,index:true},targetUserId:{type:Schema.Types.ObjectId,required:true,index:true},reason:{type:String,enum:['spam','harassment','hate','nudity','impersonation','scam','underage','other'],required:true},details:{type:String,default:'',maxlength:1000},status:{type:String,enum:['open','reviewing','resolved','dismissed'],default:'open',index:true}},{timestamps:true,collection:'discoverreports'});
 ReportSchema.index({reporterId:1,targetUserId:1,createdAt:-1});
 const Report=mongoose.models.DiscoverReport||mongoose.model('DiscoverReport',ReportSchema);
+const ProfileVisitSchema=new Schema({viewerId:{type:Schema.Types.ObjectId,required:true},profileId:{type:Schema.Types.ObjectId,required:true},lastViewedAt:{type:Date,default:Date.now}},{timestamps:true,collection:'discoverprofilevisits'});
+ProfileVisitSchema.index({viewerId:1,profileId:1},{unique:true});
+ProfileVisitSchema.index({profileId:1,lastViewedAt:-1});
+const ProfileVisit=mongoose.models.DiscoverProfileVisit||mongoose.model('DiscoverProfileVisit',ProfileVisitSchema);
+export async function recordProfileVisit(viewerId:string,profileId:string){
+ if(!validId(viewerId)||!validId(profileId)||viewerId===profileId)return;
+ const blocked=await Block.exists({$or:[{blockerId:viewerId,blockedId:profileId},{blockerId:profileId,blockedId:viewerId}]});
+ if(blocked)return;
+ const now=new Date();
+ await ProfileVisit.updateOne({viewerId,profileId},{$set:{lastViewedAt:now},$setOnInsert:{viewerId,profileId}},{upsert:true});
+}
+
 const User=mongoose.models.User||mongoose.model('User',new Schema({accountType:String,profile:Schema.Types.Mixed,coinBalance:{type:Number,default:0}},{strict:false}));
 const CoinTransaction=mongoose.models.DiscoverCoinTransaction||mongoose.model('DiscoverCoinTransaction',new Schema({userId:Schema.Types.ObjectId,amount:Number,balanceAfter:Number,type:String,reason:String,source:String,actorType:String,actorId:String,idempotencyKey:String,status:String},{strict:false}));
 function validId(value:string){return Types.ObjectId.isValid(value);}
@@ -87,6 +99,17 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   if(ids.length)filter._id={$in:ids};
   const result=await Notification.updateMany(filter,{$set:{readAt:new Date()}});
   return res.json({ok:true,updated:result.modifiedCount||0});
+ });
+ router.get('/profile-visits',auth,async(req:AuthRequest,res)=>{
+  if(req.accountType==='guest')return res.json({visits:[]});
+  const rows=await ProfileVisit.find({profileId:req.userId,lastViewedAt:{$gte:new Date(Date.now()-90*24*60*60*1000)}}).sort({lastViewedAt:-1}).limit(100).lean();
+  const ids=rows.map((row:any)=>row.viewerId);
+  const blocked=await Block.find({$or:[{blockerId:req.userId,blockedId:{$in:ids}},{blockerId:{$in:ids},blockedId:req.userId}]}).select('blockerId blockedId').lean();
+  const hidden=new Set(blocked.map((row:any)=>String(row.blockerId)===String(req.userId)?String(row.blockedId):String(row.blockerId)));
+  const visible=rows.filter((row:any)=>!hidden.has(String(row.viewerId)));
+  const users=await User.find({_id:{$in:visible.map((row:any)=>row.viewerId)},accountType:{$ne:'guest'},isActive:{$ne:false}}).select('profile').lean();
+  const byId=new Map(users.map((u:any)=>[String(u._id),u]));
+  return res.json({visits:visible.flatMap((row:any)=>{const u:any=byId.get(String(row.viewerId));return u?[{id:String(u._id),displayName:u.profile?.displayName||'Discover user',avatarUrl:u.profile?.avatarUrl||'',lastViewedAt:row.lastViewedAt}]:[];})});
  });
  router.get('/blocks',auth,async(req:AuthRequest,res)=>{
   const rows=await Block.find({blockerId:req.userId}).sort({createdAt:-1}).limit(100).lean();
