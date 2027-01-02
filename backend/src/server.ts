@@ -7,7 +7,7 @@ import {extname,resolve} from 'node:path';
 import {createServer} from 'node:http';
 import {WebSocketServer,WebSocket} from 'ws';
 import cors from 'cors';
-import adminRouter,{setAdminUserDeletionHook,getGuestSettings} from './admin.js';
+import adminRouter,{setAdminUserDeletionHook,getGuestSettings,getRewardSettings} from './admin.js';
 import createFeatureRouter,{recordProfileVisit} from './features.js';
 import mongoose,{Schema,Types} from 'mongoose';
 import {randomBytes,randomInt,scrypt as scryptCallback,timingSafeEqual,createHash} from 'node:crypto';
@@ -218,12 +218,12 @@ app.post('/api/auth/guest/upgrade',auth,async(req:AuthedRequest,res)=>{
 });
 function referralAge(birthday:Date){const now=new Date();let age=now.getFullYear()-birthday.getFullYear();if(now.getMonth()<birthday.getMonth()||(now.getMonth()===birthday.getMonth()&&now.getDate()<birthday.getDate()))age--;return age;}
 function newReferralCode(){return randomBytes(5).toString('hex').toUpperCase();}
-async function awardReferralCoins(userId:Types.ObjectId,idempotencyKey:string,reason:string){
+async function awardReferralCoins(userId:Types.ObjectId,idempotencyKey:string,reason:string,amount:number){
   const existing=await CoinTransaction.findOne({userId,idempotencyKey}).lean();
   if(existing?.status==='completed')return;
-  if(!existing)await CoinTransaction.create({userId,amount:5,balanceAfter:null,type:'referral_reward',reason,source:'referral',actorType:'system',actorId:'system',idempotencyKey,status:'pending'});
+  if(!existing)await CoinTransaction.create({userId,amount,balanceAfter:null,type:'referral_reward',reason,source:'referral',actorType:'system',actorId:'system',idempotencyKey,status:'pending'});
   const marker='coinAppliedOps.'+idempotencyKey;
-  const updated:any=await User.findOneAndUpdate({_id:userId,[marker]:{$ne:true}},{$inc:{coinBalance:5},$set:{[marker]:true}},{new:true}).select('coinBalance').lean();
+  const updated:any=await User.findOneAndUpdate({_id:userId,[marker]:{$ne:true}},{$inc:{coinBalance:amount},$set:{[marker]:true}},{new:true}).select('coinBalance').lean();
   if(updated)await CoinTransaction.updateOne({userId,idempotencyKey},{$set:{balanceAfter:Number(updated.coinBalance||0),status:'completed'}});
   else{
     const current:any=await User.findById(userId).select('coinBalance').lean();
@@ -255,16 +255,18 @@ app.post('/api/auth/register',async(req,res)=>{
       referrer=await User.findOne({referralCode,accountType:'user',isActive:true}).select('_id referralCode');
       if(!referrer)return res.status(404).json({error:'Referral code was not found or is unavailable'});
     }
+    const rewardSettings:any=await getRewardSettings();
+    const referralBonus=Math.max(0,Math.min(100000,Number(rewardSettings.referralSignupBonusCoins)||0));
     let ownReferralCode=newReferralCode();
     for(let attempt=0;attempt<3&&await User.exists({referralCode:ownReferralCode});attempt++)ownReferralCode=newReferralCode();
-    const user=await User.create({email:email||undefined,phone:phone||undefined,passwordHash:await hashPassword(password),accountType:'user',referralCode:ownReferralCode,referredBy:referrer?referrer._id:null,coinBalance:referrer?5:0,coinAppliedOps:referrer?{'referral_signup_bonus':true}:{},profile:{displayName,birthday,isComplete:false}});
+    const user=await User.create({email:email||undefined,phone:phone||undefined,passwordHash:await hashPassword(password),accountType:'user',referralCode:ownReferralCode,referredBy:referrer?referrer._id:null,coinBalance:referrer?referralBonus:0,coinAppliedOps:referrer?{'referral_signup_bonus':true}:{},profile:{displayName,birthday,isComplete:false}});
     if(referrer){
-      await CoinTransaction.create({userId:user._id,amount:5,balanceAfter:5,type:'referral_reward',reason:'Welcome referral reward',source:'referral',actorType:'system',actorId:'system',idempotencyKey:'referral_signup_bonus',status:'completed'});
+      await CoinTransaction.create({userId:user._id,amount:referralBonus,balanceAfter:referralBonus,type:'referral_reward',reason:'Welcome referral reward',source:'referral',actorType:'system',actorId:'system',idempotencyKey:'referral_signup_bonus',status:'completed'});
       await User.updateOne({_id:referrer._id},{$inc:{referralCount:1}});
-      await awardReferralCoins(referrer._id,'referral-'+String(user._id),'Referral signup reward');
+      await awardReferralCoins(referrer._id,'referral-'+String(user._id),'Referral signup reward',referralBonus);
     }
     const token=await issueSession(user._id);
-    return res.status(201).json({token,user:publicProfile(user),referral:{applied:!!referrer,bonusCoins:referrer?5:0}});
+    return res.status(201).json({token,user:publicProfile(user),referral:{applied:!!referrer,bonusCoins:referrer?referralBonus:0}});
   }catch(error:any){
     if(error?.code===11000)return res.status(409).json({error:'Account or referral code already exists'});
     console.error('[REGISTER ERROR]',error);
@@ -280,14 +282,18 @@ app.get('/api/rewards/daily/status',auth,async(req:AuthedRequest,res)=>{
  const today=utcDayKey();
  const [claim,latest]=await Promise.all([DailyRewardClaim.findOne({userId:req.userId,dayKey:today}).lean(),DailyRewardClaim.findOne({userId:req.userId}).sort({dayKey:-1}).lean()]);
  const nextStreak=latest?.dayKey===previousUtcDayKey()?Number(latest?.streak||0)+1:1;
- return res.json({claimedToday:!!claim,todayReward:claim?.rewardCoins||(nextStreak%7===0?30:10),streak:Number(latest?.streak||0),lastClaimDay:latest?.dayKey||null});
+ const rewardSettings:any=await getRewardSettings();
+ return res.json({claimedToday:!!claim,todayReward:claim?.rewardCoins||Number(rewardSettings.dailyBaseCoins||0)+(nextStreak%7===0?Number(rewardSettings.weeklyStreakBonusCoins||0):0),streak:Number(latest?.streak||0),lastClaimDay:latest?.dayKey||null});
 });
 app.post('/api/rewards/daily/claim',auth,async(req:AuthedRequest,res)=>{
  if(req.accountType==='guest')return res.status(403).json({error:'Daily rewards are available for full accounts only'});
  const today=utcDayKey(),yesterday=previousUtcDayKey();
  const previous:any=await DailyRewardClaim.findOne({userId:req.userId,dayKey:yesterday}).lean();
  const streak=previous?Number(previous.streak||0)+1:1;
- const rewardCoins=streak%7===0?30:10;
+ const rewardSettings:any=await getRewardSettings();
+ const dailyBase=Math.max(0,Math.min(100000,Number(rewardSettings.dailyBaseCoins)||0));
+ const weeklyBonus=Math.max(0,Math.min(100000,Number(rewardSettings.weeklyStreakBonusCoins)||0));
+ const rewardCoins=dailyBase+(streak%7===0?weeklyBonus:0);
  let claim:any;
  try{claim=await DailyRewardClaim.create({userId:req.userId,dayKey:today,streak,rewardCoins});}
  catch(error:any){if(error?.code===11000){const existing:any=await DailyRewardClaim.findOne({userId:req.userId,dayKey:today}).lean();const user:any=await User.findById(req.userId).select('coinBalance').lean();return res.json({ok:true,alreadyClaimed:true,rewardCoins:existing?.rewardCoins||0,streak:existing?.streak||0,balance:Number(user?.coinBalance||0)});}throw error;}
@@ -366,14 +372,16 @@ app.post('/api/otp/verify',auth,async(req:AuthedRequest,res)=>{
   challenge.consumedAt=new Date();await challenge.save();
   const field='contactVerification.'+channel+'Verified';
   const marker='contactVerification.firstRewardClaimed';
-  const update:any=await User.findOneAndUpdate({_id:req.userId,[marker]:{$ne:true}},{$set:{[field]:true,[marker]:true},$inc:{coinBalance:20}},{new:true}).select('coinBalance').lean();
+  const rewardSettings:any=await getRewardSettings();
+  const otpReward=Math.max(0,Math.min(100000,Number(rewardSettings.otpVerificationBonusCoins)||0));
+  const update:any=await User.findOneAndUpdate({_id:req.userId,[marker]:{$ne:true}},{$set:{[field]:true,[marker]:true},$inc:{coinBalance:otpReward}},{new:true}).select('coinBalance').lean();
   if(update){
-    await CoinTransaction.updateOne({userId:req.userId,idempotencyKey:'first_otp_verification_bonus'},{$setOnInsert:{userId:req.userId,amount:20,balanceAfter:Number(update.coinBalance||0),type:'otp_reward',reason:'First successful contact OTP verification reward',source:'otp_verification',actorType:'system',actorId:'system',idempotencyKey:'first_otp_verification_bonus',status:'completed'}},{upsert:true});
+    await CoinTransaction.updateOne({userId:req.userId,idempotencyKey:'first_otp_verification_bonus'},{$setOnInsert:{userId:req.userId,amount:otpReward,balanceAfter:Number(update.coinBalance||0),type:'otp_reward',reason:'First successful contact OTP verification reward',source:'otp_verification',actorType:'system',actorId:'system',idempotencyKey:'first_otp_verification_bonus',status:'completed'}},{upsert:true});
   }else{
     await User.updateOne({_id:req.userId},{$set:{[field]:true}});
   }
   const latest:any=await User.findById(req.userId).select('contactVerification coinBalance').lean();
-  return res.json({ok:true,channel,emailVerified:latest?.contactVerification?.emailVerified===true,phoneVerified:latest?.contactVerification?.phoneVerified===true,rewardCoins:update?20:0,balance:Number(latest?.coinBalance||0)});
+  return res.json({ok:true,channel,emailVerified:latest?.contactVerification?.emailVerified===true,phoneVerified:latest?.contactVerification?.phoneVerified===true,rewardCoins:update?otpReward:0,balance:Number(latest?.coinBalance||0)});
 });
 function verificationStatus(user:any){return {status:user?.verification?.status||'unverified',submittedAt:user?.verification?.submittedAt||null,reviewedAt:user?.verification?.reviewedAt||null,reviewNote:user?.verification?.reviewNote||''};}
 app.get('/api/verification/status',auth,async(req:AuthedRequest,res)=>{
