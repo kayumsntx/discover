@@ -127,6 +127,7 @@ export default function Admin(){
  const [banReason,setBanReason]=useState('');
  const [coinId,setCoinId]=useState(''),[coinAmount,setCoinAmount]=useState(''),[coinReason,setCoinReason]=useState(''),[coinKey,setCoinKey]=useState(''),[coinBusy,setCoinBusy]=useState(false);
  const [diamondId,setDiamondId]=useState(''),[diamondAmount,setDiamondAmount]=useState(''),[diamondReason,setDiamondReason]=useState(''),[diamondKey,setDiamondKey]=useState(''),[diamondBusy,setDiamondBusy]=useState(false);
+ const [virtualModal,setVirtualModal]=useState(false),[virtualName,setVirtualName]=useState(''),[virtualKind,setVirtualKind]=useState('ai'),[virtualBio,setVirtualBio]=useState(''),[virtualBusy,setVirtualBusy]=useState(false);
  const [staff,setStaff]=useState<Staff[]>([]);
  const [staffModal,setStaffModal]=useState(false);
  const [editingStaff,setEditingStaff]=useState<Staff|null>(null);
@@ -311,6 +312,7 @@ export default function Admin(){
    window.setTimeout(()=>URL.revokeObjectURL(url),60000);
   }catch(e){setError(e instanceof Error?e.message:'Could not open verification photo');}
  }
+ async function createVirtualAccount(e:React.FormEvent){e.preventDefault();setVirtualBusy(true);setError('');try{const d=await request('/virtual-accounts',{method:'POST',body:JSON.stringify({displayName:virtualName,accountKind:virtualKind,bio:virtualBio})});setVirtualModal(false);setVirtualName('');setVirtualBio('');await load();setError('Created '+d.user.displayName+' ('+d.user.accountKind+'). AI runtime is not connected yet.');}catch(e){setError(e instanceof Error?e.message:'Could not create virtual account');}finally{setVirtualBusy(false);}}
  async function updateAccountKind(userId:string,accountKind:string){setError('');try{await request('/users/'+userId+'/account-kind',{method:'PATCH',body:JSON.stringify({accountKind})});setUsers(old=>old.map(u=>u.id===userId?{...u,accountKind:accountKind as AdminUser['accountKind']}:u));}catch(e){setError(e instanceof Error?e.message:'Could not update account designation');}}
  async function adjustDiamonds(e:React.FormEvent){e.preventDefault();if(!diamondId||!diamondKey)return;setDiamondBusy(true);setError('');try{await request('/users/'+diamondId+'/diamonds',{method:'PATCH',body:JSON.stringify({amount:Number(diamondAmount),reason:diamondReason,idempotencyKey:diamondKey})});setDiamondId('');setDiamondAmount('');setDiamondReason('');setDiamondKey('');await load();}catch(e){setError(e instanceof Error?e.message:'Diamond adjustment failed');}finally{setDiamondBusy(false);}}
  async function adjustCoins(e:React.FormEvent){
@@ -411,7 +413,7 @@ export default function Admin(){
    </>}
 
    {section==='users'&&can('users:view')&&<section className="admin-panel">
-    <div className="admin-user-tools"><input placeholder="Search name, email or phone" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&search()}/><button onClick={search}>Search</button></div>
+    <div className="admin-user-tools"><input placeholder="Search name, email or phone" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&search()}/><button onClick={search}>Search</button>{can('users:manage')&&<button className="admin-primary" onClick={()=>setVirtualModal(true)}>+ Create AI / Official account</button>}</div>
     <div className="admin-table-wrap"><table><thead><tr><th>User</th><th>Contact</th><th>Coins</th><th>Diamonds</th><th>Account type</th><th>Status</th><th>Action</th></tr></thead><tbody>
      {users.map(u=><tr key={u.id}>
       <td><b>{u.displayName||'Unnamed user'}</b><small>{u.id}</small></td>
@@ -570,6 +572,7 @@ export default function Admin(){
     <div><button type="button" className="admin-cancel" disabled={deleteBusy} onClick={()=>{setDeleteUser(null);setDeleteConfirm('');}}>Cancel</button><button className="admin-danger" disabled={deleteBusy||deleteConfirm!=='DELETE'}>{deleteBusy?'Deleting…':'Delete permanently'}</button></div>
    </form></div>}
 
+   {virtualModal&&<div className="admin-modal-backdrop"><form className="admin-modal" onSubmit={createVirtualAccount}><h2>Create disclosed platform account</h2><p>This creates an account visibly labelled as AI, Virtual or Official. It does not create an AI runtime or human identity.</p><label>Display name</label><input required minLength={2} maxLength={60} value={virtualName} onChange={e=>setVirtualName(e.target.value)} placeholder="Account display name"/><label>Account designation</label><select value={virtualKind} onChange={e=>setVirtualKind(e.target.value)}><option value="ai">AI account</option><option value="virtual">Virtual account</option><option value="official">Official account</option></select><label>Public bio</label><textarea maxLength={500} value={virtualBio} onChange={e=>setVirtualBio(e.target.value)} placeholder="Clearly disclose what this account represents"/><div><button type="button" className="admin-cancel" onClick={()=>setVirtualModal(false)}>Cancel</button><button className="admin-primary" disabled={virtualBusy||virtualName.trim().length<2}>{virtualBusy?'Creating…':'Create account'}</button></div></form></div>}
    {diamondId&&<div className="admin-modal-backdrop"><form className="admin-modal" onSubmit={adjustDiamonds}><h2>Adjust Diamond balance</h2><p>Use a positive number to add Diamonds or a negative number to deduct them. Every adjustment is recorded in the Diamond ledger.</p><label>Amount (+/-)</label><input type="number" step="1" min="-1000000" max="1000000" required value={diamondAmount} onChange={e=>setDiamondAmount(e.target.value)}/><label>Reason</label><textarea required minLength={1} maxLength={500} value={diamondReason} onChange={e=>setDiamondReason(e.target.value)} placeholder="Explain this adjustment"/><div><button type="button" className="admin-cancel" onClick={()=>setDiamondId('')}>Cancel</button><button className="admin-unban" disabled={diamondBusy||!Number(diamondAmount)}>{diamondBusy?'Saving…':'Confirm adjustment'}</button></div></form></div>}
    {coinId&&<div className="admin-modal-backdrop"><form className="admin-modal" onSubmit={adjustCoins}>
     <h2>Adjust combined coin balance</h2><p>Use a positive number to add coins or a negative number to deduct coins.</p>
