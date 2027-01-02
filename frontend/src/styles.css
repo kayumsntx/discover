@@ -126,3 +126,10 @@
 .live-room-card>div:nth-child(2){display:grid;gap:3px;min-width:0;flex:1}
 .live-room-card small{color:var(--muted,#777);overflow-wrap:anywhere}
 .live-room-actions{display:flex;flex-direction:column;gap:4px}
+
+.live-media-stage{position:relative;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;min-height:220px;padding:12px;border:1px solid var(--border,#ddd);border-radius:14px;background:#080d18;overflow:hidden}
+.live-media-stage video{width:100%;max-height:420px;min-height:180px;object-fit:contain;border-radius:10px;background:#05070c}
+.live-local-video:empty{display:none}
+.live-remote-media{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.live-remote-media video{width:min(100%,520px)}
+.live-media-status{grid-column:1/-1;margin:0;color:#d7dbea;font-size:12px}
