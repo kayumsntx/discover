@@ -180,6 +180,8 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   if(!/^[a-f0-9-]{16,80}$/i.test(idempotencyKey))return res.status(400).json({error:'A valid idempotency key is required'});
   const gift:any=await GiftCatalog.findOne({id:giftId,active:true}).lean();
   if(!gift)return res.status(404).json({error:'Gift not found'});
+  const blocked=await Block.exists({$or:[{blockerId:req.userId,blockedId:recipientId},{blockerId:recipientId,blockedId:req.userId}]});
+  if(blocked)return res.status(403).json({error:'You cannot send gifts when either account has blocked the other'});
   const recipient:any=await User.findOne({_id:recipientId,accountType:{$ne:'guest'},isActive:{$ne:false}}).select('_id');
   if(!recipient)return res.status(404).json({error:'Recipient not found'});
   const totalCoins=gift.coinCost*quantity;
