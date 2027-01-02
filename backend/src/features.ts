@@ -1,5 +1,6 @@
 import {Router,Request,Response,NextFunction} from 'express';
 import mongoose,{Schema,Types} from 'mongoose';
+import {getGiftSettings} from './admin.js';
 
 type AuthRequest=Request&{userId?:Types.ObjectId;accountType?:string};
 type Middleware=(req:any,res:Response,next:NextFunction)=>unknown;
@@ -13,7 +14,8 @@ FollowSchema.index({followingId:1,createdAt:-1});
 const Follow=mongoose.models.DiscoverFollow||mongoose.model('DiscoverFollow',FollowSchema);
 const GuestWalletSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,unique:true},balance:{type:Number,default:0,min:0},appliedOps:{type:Schema.Types.Mixed,default:{}}},{timestamps:true,collection:'discoverguestwallets'});
 const GuestWallet=mongoose.models.DiscoverGuestWallet||mongoose.model('DiscoverGuestWallet',GuestWalletSchema);
-const GiftEventSchema=new Schema({senderId:{type:Schema.Types.ObjectId,required:true,index:true},recipientId:{type:Schema.Types.ObjectId,required:true,index:true},giftId:{type:String,required:true},giftName:{type:String,required:true},quantity:{type:Number,required:true,min:1,max:20},totalCoins:{type:Number,required:true},senderType:{type:String,enum:['user','guest'],required:true},idempotencyKey:{type:String,required:true}},{timestamps:true,collection:'discovergiftevents'});
+const DiamondTransaction=mongoose.models.DiscoverDiamondTransaction||mongoose.model('DiscoverDiamondTransaction',new Schema({userId:{type:Schema.Types.ObjectId,required:true},amount:{type:Number,required:true},balanceAfter:{type:Number,required:true},type:{type:String,required:true},reason:{type:String,required:true},idempotencyKey:{type:String,required:true},actorType:{type:String,required:true},actorId:{type:String,required:true},status:{type:String,default:'pending'}},{timestamps:true,collection:'discoverdiamondtransactions',strict:false}));
+const GiftEventSchema=new Schema({senderId:{type:Schema.Types.ObjectId,required:true,index:true},recipientId:{type:Schema.Types.ObjectId,required:true,index:true},giftId:{type:String,required:true},giftName:{type:String,required:true},quantity:{type:Number,required:true,min:1,max:20},totalCoins:{type:Number,required:true},diamondReward:{type:Number,default:0},settlementStatus:{type:String,enum:['pending','settled'],default:'pending'},senderType:{type:String,enum:['user','guest'],required:true},idempotencyKey:{type:String,required:true}},{timestamps:true,collection:'discovergiftevents'});
 GiftEventSchema.index({senderId:1,idempotencyKey:1},{unique:true});
 const GiftEvent=mongoose.models.DiscoverGiftEvent||mongoose.model('DiscoverGiftEvent',GiftEventSchema);
 const GuestCoinTransactionSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},amount:{type:Number,required:true},balanceAfter:{type:Number,required:true},type:{type:String,enum:['gift_sent','admin_credit','admin_debit'],required:true},referenceId:{type:String,default:''},description:{type:String,required:true,maxlength:300},idempotencyKey:{type:String,required:true}},{timestamps:true,collection:'discoverguestcointransactions'});
@@ -183,7 +185,7 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   const totalCoins=gift.coinCost*quantity;
   let event:any;
   try{
-   event=await GiftEvent.create({senderId:req.userId,recipientId,giftId,giftName:gift.name,quantity,totalCoins,senderType:req.accountType==='guest'?'guest':'user',idempotencyKey});
+   event=await GiftEvent.create({senderId:req.userId,recipientId,giftId,giftName:gift.name,quantity,totalCoins,diamondReward:0,settlementStatus:'pending',senderType:req.accountType==='guest'?'guest':'user',idempotencyKey});
   }catch(error:any){
    if(error?.code!==11000)return res.status(500).json({error:'Could not create gift transaction'});
    event=await GiftEvent.findOne({senderId:req.userId,idempotencyKey}).lean();
@@ -194,10 +196,14 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
    const wallet:any=await GuestWallet.findOneAndUpdate({userId:req.userId,balance:{$gte:totalCoins}},{$inc:{balance:-totalCoins}},{new:true}).lean();
    if(!wallet){await GiftEvent.deleteOne({_id:event._id});return res.status(402).json({error:'Insufficient Guest coins'});}
    await GuestCoinTransaction.create({userId:req.userId,amount:-totalCoins,balanceAfter:wallet.balance,type:'gift_sent',referenceId:String(event._id),description:'Sent '+quantity+' '+gift.name+' gift(s)',idempotencyKey:'gift-'+String(event._id)});
+   await GiftEvent.updateOne({_id:event._id},{$set:{settlementStatus:'settled',diamondReward:0}});
   }else{
    const sender:any=await User.findOneAndUpdate({_id:req.userId,accountType:{$ne:'guest'},coinBalance:{$gte:totalCoins}},{$inc:{coinBalance:-totalCoins}},{new:true}).select('coinBalance').lean();
    if(!sender){await GiftEvent.deleteOne({_id:event._id});return res.status(402).json({error:'Insufficient coins'});}
    await CoinTransaction.create({userId:req.userId,amount:-totalCoins,balanceAfter:sender.coinBalance,type:'gift_sent',reason:'Sent '+quantity+' '+gift.name+' gift(s)',source:'gift',actorType:'system',actorId:'system',idempotencyKey:'gift-'+String(event._id),status:'completed'});
+   const giftSettings:any=await getGiftSettings();const share=Math.max(0,Math.min(100,Number(giftSettings.recipientDiamondSharePercent)||0));const diamondReward=Math.floor(totalCoins*share/100);
+   if(diamondReward>0){const marker='diamondAppliedOps.gift_'+String(event._id);const credited:any=await User.findOneAndUpdate({_id:recipientId,accountType:{$ne:'guest'},[marker]:{$ne:true}},{$inc:{diamondBalance:diamondReward},$set:{[marker]:true}},{new:true}).select('diamondBalance').lean();if(credited)await DiamondTransaction.updateOne({userId:recipientId,idempotencyKey:'gift-'+String(event._id)},{$setOnInsert:{userId:recipientId,amount:diamondReward,balanceAfter:Number(credited.diamondBalance||0),type:'gift_earning',reason:'Gift received: '+quantity+' '+gift.name+' gift(s)',idempotencyKey:'gift-'+String(event._id),actorType:'system',actorId:'system',status:'completed'}},{upsert:true});}
+   await GiftEvent.updateOne({_id:event._id},{$set:{settlementStatus:'settled',diamondReward}});
   }
   return res.status(201).json({ok:true,gift:event});
  });
@@ -206,7 +212,7 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   const senderIds=[...new Set(received.map((gift:any)=>String(gift.senderId)))];
   const senders=await User.find({_id:{$in:senderIds}}).select('profile.displayName profile.avatarUrl').lean();
   const byId=new Map(senders.map((user:any)=>[String(user._id),user]));
-  return res.json({gifts:received.map((gift:any)=>{const sender:any=byId.get(String(gift.senderId));return{id:String(gift._id),giftId:gift.giftId,giftName:gift.giftName,quantity:gift.quantity,totalCoins:gift.totalCoins,senderName:sender?.profile?.displayName||'Discover user',senderAvatar:sender?.profile?.avatarUrl||'',createdAt:gift.createdAt||null};})});
+  return res.json({gifts:received.map((gift:any)=>{const sender:any=byId.get(String(gift.senderId));return{id:String(gift._id),giftId:gift.giftId,giftName:gift.giftName,quantity:gift.quantity,totalCoins:gift.totalCoins,diamondReward:Number(gift.diamondReward||0),senderName:sender?.profile?.displayName||'Discover user',senderAvatar:sender?.profile?.avatarUrl||'',createdAt:gift.createdAt||null};})});
  });
 
  router.get('/support/tickets',auth,async(req:AuthRequest,res)=>{const tickets=await SupportTicket.find({userId:req.userId}).sort({lastMessageAt:-1}).limit(50).lean();return res.json({tickets:tickets.map((t:any)=>({id:String(t._id),subject:t.subject,category:t.category,status:t.status,createdAt:t.createdAt||null,lastMessageAt:t.lastMessageAt||t.updatedAt||null}))});});
