@@ -223,8 +223,9 @@ export default function App(){
      setCallInfo({id:data.callId,peerId:data.peerId,kind:data.kind,rate:Number(data.ratePerMinute||0),status:'ringing'});
     }else if(data.type==='call:accepted'){
      setCallInfo(old=>old?{...old,status:'active',message:'Connecting…'}:old);
+     const currentCall=callInfoRef.current;
      if(currentCall&&currentCall.id===data.callId&&currentCall.status==='ringing'){
-      void (async()=>{try{const stream=await prepareCallMedia(callInfoRef.current!.kind);const pc=makePeerConnection(data.callId,stream);const offer=await pc.createOffer();await pc.setLocalDescription(offer);chatSocket.current?.send(JSON.stringify({type:'call:signal',callId:data.callId,signal:{description:pc.localDescription}}));}catch(e){setCallInfo(old=>old?{...old,message:e instanceof Error?e.message:'Could not start media'}:old);}})();
+      void (async()=>{try{const stream=await prepareCallMedia(currentCall!.kind);const pc=makePeerConnection(data.callId,stream);const offer=await pc.createOffer();await pc.setLocalDescription(offer);chatSocket.current?.send(JSON.stringify({type:'call:signal',callId:data.callId,signal:{description:pc.localDescription}}));}catch(e){setCallInfo(old=>old?{...old,message:e instanceof Error?e.message:'Could not start media'}:old);}})();
      }else if(currentCall&&currentCall.id===data.callId&&currentCall.status==='active'&&localMedia.current&&!peerConnection.current){
       makePeerConnection(data.callId,localMedia.current);
      }
