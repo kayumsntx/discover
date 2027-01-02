@@ -48,6 +48,11 @@ All Guest permissions default to disabled. Settings are checked by the backend, 
 
 Usage counters are stored in MongoDB with expiry and are not reset by restarting the backend. Daily counters use UTC day boundaries.
 
+## Profile privacy
+
+- `GET /api/profile/privacy` and `PATCH /api/profile/privacy` let a full account choose public, followers-only or private profile visibility, and opt out of being recorded in other users' profile-visit history.
+- Profile detail and public-ID lookup enforce visibility on the backend. Discover and Randoms include public profiles and profiles followed by the signed-in user. Block relationships prevent profile access. Guest accounts cannot change privacy settings.
+
 ## Modules not yet available
 
 Follow, block/unblock, user reporting, virtual gifts and the separate Guest wallet/ledger APIs are implemented. The report review queue and enforcement workflow still need an Admin Panel module. Guest coin recharge is not available; only Super Admin can credit or debit a Guest wallet. Gift recipient earning/settlement is not yet implemented. Audio/video calls and live viewing/hosting remain unavailable until dedicated real-time calling and streaming services, signaling, permissions and moderation controls are implemented. Normal user coins are never shared with Guest accounts.
