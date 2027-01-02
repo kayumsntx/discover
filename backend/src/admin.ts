@@ -356,21 +356,24 @@ router.put('/payments/settings',access('payments:manage'),async(req,res)=>{const
 async function accrueAgentCommissionForRecharge(recharge:any){
  const referredUser:any=await userModel().findById(recharge.userId).select('referredByAgent').lean();
  if(!referredUser?.referredByAgent)return {accrued:false,amount:0};
- const agent:any=await Agent.findOne({_id:referredUser.referredByAgent,status:'approved'}).select('_id commissionRate').lean();
+ const agent:any=await Agent.findById(referredUser.referredByAgent).select('_id status commissionRate').lean();
  if(!agent)return {accrued:false,amount:0};
- const rate=Math.max(0,Math.min(100,Number(agent.commissionRate)||0));
- const amount=Math.floor(Number(recharge.amountBdt)*rate/100);
- if(!Number.isSafeInteger(amount)||amount<1)return {accrued:false,amount:0};
  const idempotencyKey='recharge_commission_'+String(recharge._id);
- let transaction:any;
- try{
-  transaction=await AgentCommissionTransaction.create({agentId:agent._id,amount,balanceAfter:0,reason:'Commission from approved BDT recharge '+String(recharge._id),idempotencyKey,actorId:'system:recharge-settlement',source:'manual_bdt_recharge',referenceId:String(recharge._id),status:'pending'});
- }catch(error:any){
-  if(error?.code!==11000)throw error;
-  transaction=await AgentCommissionTransaction.findOne({agentId:agent._id,idempotencyKey});
-  if(!transaction)throw new Error('Agent commission ledger entry could not be recovered');
-  if(transaction.status==='completed')return {accrued:true,duplicate:true,amount:Number(transaction.amount)};
+ let transaction:any=await AgentCommissionTransaction.findOne({agentId:agent._id,idempotencyKey});
+ if(!transaction){
+  if(agent.status!=='approved')return {accrued:false,amount:0};
+  const rate=Math.max(0,Math.min(100,Number(agent.commissionRate)||0));
+  const amount=Math.floor(Number(recharge.amountBdt)*rate/100);
+  if(!Number.isSafeInteger(amount)||amount<1)return {accrued:false,amount:0};
+  try{
+   transaction=await AgentCommissionTransaction.create({agentId:agent._id,amount,balanceAfter:0,reason:'Commission from approved BDT recharge '+String(recharge._id),idempotencyKey,actorId:'system:recharge-settlement',source:'manual_bdt_recharge',referenceId:String(recharge._id),status:'pending'});
+  }catch(error:any){
+   if(error?.code!==11000)throw error;
+   transaction=await AgentCommissionTransaction.findOne({agentId:agent._id,idempotencyKey});
+   if(!transaction)throw new Error('Agent commission ledger entry could not be recovered');
+  }
  }
+ if(transaction.status==='completed')return {accrued:true,duplicate:true,amount:Number(transaction.amount)};
  const commissionAmount=Number(transaction.amount);
  if(!Number.isSafeInteger(commissionAmount)||commissionAmount<1)throw new Error('Stored Agent commission amount is invalid');
  const marker='commissionAppliedOps.'+idempotencyKey;
