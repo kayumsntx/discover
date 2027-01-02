@@ -25,6 +25,13 @@ const GuestCoinTransaction=mongoose.models.DiscoverGuestCoinTransaction||mongoos
 const NotificationSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},actorId:{type:Schema.Types.ObjectId,required:true},type:{type:String,enum:['new_follower'],required:true},message:{type:String,required:true,maxlength:200},readAt:{type:Date,default:null}},{timestamps:true,collection:'discovernotifications'});
 NotificationSchema.index({userId:1,createdAt:-1});
 const Notification=mongoose.models.DiscoverNotification||mongoose.model('DiscoverNotification',NotificationSchema);
+const BlockSchema=new Schema({blockerId:{type:Schema.Types.ObjectId,required:true},blockedId:{type:Schema.Types.ObjectId,required:true}},{timestamps:true,collection:'discoverblocks'});
+BlockSchema.index({blockerId:1,blockedId:1},{unique:true});
+BlockSchema.index({blockedId:1,createdAt:-1});
+const Block=mongoose.models.DiscoverBlock||mongoose.model('DiscoverBlock',BlockSchema);
+const ReportSchema=new Schema({reporterId:{type:Schema.Types.ObjectId,required:true,index:true},targetUserId:{type:Schema.Types.ObjectId,required:true,index:true},reason:{type:String,enum:['spam','harassment','hate','nudity','impersonation','scam','underage','other'],required:true},details:{type:String,default:'',maxlength:1000},status:{type:String,enum:['open','reviewing','resolved','dismissed'],default:'open',index:true}},{timestamps:true,collection:'discoverreports'});
+ReportSchema.index({reporterId:1,targetUserId:1,createdAt:-1});
+const Report=mongoose.models.DiscoverReport||mongoose.model('DiscoverReport',ReportSchema);
 const User=mongoose.models.User||mongoose.model('User',new Schema({accountType:String,profile:Schema.Types.Mixed,coinBalance:{type:Number,default:0}},{strict:false}));
 const CoinTransaction=mongoose.models.DiscoverCoinTransaction||mongoose.model('DiscoverCoinTransaction',new Schema({userId:Schema.Types.ObjectId,amount:Number,balanceAfter:Number,type:String,reason:String,source:String,actorType:String,actorId:String,idempotencyKey:String,status:String},{strict:false}));
 function validId(value:string){return Types.ObjectId.isValid(value);}
@@ -80,6 +87,37 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   if(ids.length)filter._id={$in:ids};
   const result=await Notification.updateMany(filter,{$set:{readAt:new Date()}});
   return res.json({ok:true,updated:result.modifiedCount||0});
+ });
+ router.get('/blocks',auth,async(req:AuthRequest,res)=>{
+  const rows=await Block.find({blockerId:req.userId}).sort({createdAt:-1}).limit(100).lean();
+  const ids=rows.map((row:any)=>row.blockedId);
+  const users=await User.find({_id:{$in:ids}}).select('profile.displayName profile.avatarUrl').lean();
+  const byId=new Map(users.map((u:any)=>[String(u._id),u]));
+  return res.json({users:rows.map((row:any)=>{const u:any=byId.get(String(row.blockedId));return{id:String(row.blockedId),displayName:u?.profile?.displayName||'Discover user',avatarUrl:u?.profile?.avatarUrl||''};})});
+ });
+ router.post('/blocks/:userId',auth,async(req:AuthRequest,res)=>{
+  const target=String(req.params.userId||'');
+  if(!validId(target)||target===String(req.userId))return res.status(400).json({error:'Invalid block target'});
+  const exists=await User.exists({_id:target,accountType:{$ne:'guest'}});
+  if(!exists)return res.status(404).json({error:'User not found'});
+  await Block.updateOne({blockerId:req.userId,blockedId:target},{$setOnInsert:{blockerId:req.userId,blockedId:target}},{upsert:true});
+  await Follow.deleteMany({$or:[{followerId:req.userId,followingId:target},{followerId:target,followingId:req.userId}]});
+  return res.json({ok:true,blocked:true});
+ });
+ router.delete('/blocks/:userId',auth,async(req:AuthRequest,res)=>{
+  const target=String(req.params.userId||'');if(!validId(target))return res.status(400).json({error:'Invalid user id'});
+  await Block.deleteOne({blockerId:req.userId,blockedId:target});return res.json({ok:true,blocked:false});
+ });
+ router.post('/reports',auth,async(req:AuthRequest,res)=>{
+  const target=String(req.body.userId||''),reason=String(req.body.reason||''),details=String(req.body.details||'').trim().slice(0,1000);
+  const allowed=['spam','harassment','hate','nudity','impersonation','scam','underage','other'];
+  if(!validId(target)||target===String(req.userId))return res.status(400).json({error:'Invalid report target'});
+  if(!allowed.includes(reason))return res.status(400).json({error:'Choose a valid report reason'});
+  if(!await User.exists({_id:target,accountType:{$ne:'guest'}}))return res.status(404).json({error:'User not found'});
+  const recent=await Report.exists({reporterId:req.userId,targetUserId:target,createdAt:{$gte:new Date(Date.now()-24*60*60*1000)}});
+  if(recent)return res.status(409).json({error:'You have already reported this user in the last 24 hours'});
+  const report=await Report.create({reporterId:req.userId,targetUserId:target,reason,details});
+  return res.status(201).json({ok:true,reportId:String(report._id),message:'Report submitted for Admin review'});
  });
  router.get('/gifts',auth,guestPermission('gifts'),(_req,res)=>res.json({gifts}));
  router.get('/wallet',auth,guestPermission('coins'),async(req:AuthRequest,res)=>{
