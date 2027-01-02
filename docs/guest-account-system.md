@@ -51,6 +51,12 @@ All Guest permissions default to disabled. Settings are checked by the backend, 
 
 Usage counters are stored in MongoDB with expiry and are not reset by restarting the backend. Daily counters use UTC day boundaries.
 
+## Advertisement management
+
+- Admin can create and manage campaigns with title, body, image URL, HTTP(S) target URL, placement, active state, priority and optional schedule through `GET /api/admin/ads`, `POST /api/admin/ads` and `PATCH /api/admin/ads/:id`. Staff permissions are `ads:view` and `ads:manage`.
+- Signed-in users can fetch active scheduled campaigns with `GET /api/features/ads?placement=discover|sidebar|wallet`; impression and click counters use `POST /api/features/ads/:id/impression` and `POST /api/features/ads/:id/click`.
+- Campaign billing, targeting and automated ad network integrations are not enabled.
+
 ## Admin audit logs
 
 - Admin and Staff write actions are recorded with actor type/ID, method and route, target ID, response status and a small allowlist of safe details. Passwords, tokens and payout account details are not copied into the audit record.
