@@ -315,7 +315,7 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
  });
  router.get('/live/events/mine',auth,guestPermission('liveHosting'),async(req:AuthRequest,res)=>{
   const events=await LiveEvent.find({hostId:req.userId,status:{$in:['scheduled','starting','live','ended','cancelled','expired']}}).sort({scheduledAt:-1}).limit(30).lean();
-  return res.json({events:events.map((event:any)=>({id:String(event._id),title:event.title,category:event.category,description:event.description,scheduledAt:event.scheduledAt,status:event.status,roomId:event.roomId?String(event.roomId):null,startedAt:event.startedAt,endedAt:event.endedAt}))});
+  return res.json({events:events.map((event:any)=>({id:String(event._id),hostId:String(event.hostId),title:event.title,category:event.category,description:event.description,scheduledAt:event.scheduledAt,status:event.status,roomId:event.roomId?String(event.roomId):null,startedAt:event.startedAt,endedAt:event.endedAt}))});
  });
  router.post('/live/events',auth,guestPermission('liveHosting'),async(req:AuthRequest,res)=>{
   const platform:any=await getPlatformSettings();
