@@ -80,10 +80,13 @@ export default function App(){
  const [giftQuantity,setGiftQuantity]=useState(1),[featureBusy,setFeatureBusy]=useState(false),[featureMessage,setFeatureMessage]=useState('');
  const [callInfo,setCallInfo]=useState<{id:string;peerId:string;kind:'audio'|'video';status:'incoming'|'ringing'|'active'|'finished';rate:number;message?:string;chargedCoins?:number;billedMinutes?:number}|null>(null);
  const [callBusy,setCallBusy]=useState(false);
+ const callInfoRef=useRef<typeof callInfo>(null);
+ useEffect(()=>{callInfoRef.current=callInfo;},[callInfo]);
  const peerConnection=useRef<RTCPeerConnection|null>(null);
  const localMedia=useRef<MediaStream|null>(null);
  const localVideo=useRef<HTMLVideoElement|null>(null);
  const remoteVideo=useRef<HTMLVideoElement|null>(null);
+ const remoteAudio=useRef<HTMLAudioElement|null>(null);
  const chatSocket=useRef<WebSocket|null>(null);
  function stopCallMedia(){peerConnection.current?.close();peerConnection.current=null;localMedia.current?.getTracks().forEach(track=>track.stop());localMedia.current=null;}
  async function prepareCallMedia(kind:'audio'|'video'){
@@ -98,7 +101,7 @@ export default function App(){
   peerConnection.current=pc;
   stream.getTracks().forEach(track=>pc.addTrack(track,stream));
   pc.onicecandidate=e=>{if(e.candidate&&chatSocket.current?.readyState===WebSocket.OPEN)chatSocket.current.send(JSON.stringify({type:'call:signal',callId,signal:{candidate:e.candidate.toJSON()}}));};
-  pc.ontrack=e=>{const remote=e.streams[0];if(remoteVideo.current){remoteVideo.current.srcObject=remote;void remoteVideo.current.play().catch(()=>undefined);}};
+  pc.ontrack=e=>{const remote=e.streams[0];if(remoteVideo.current){remoteVideo.current.srcObject=remote;void remoteVideo.current.play().catch(()=>undefined);}if(remoteAudio.current){remoteAudio.current.srcObject=remote;void remoteAudio.current.play().catch(()=>undefined);}};
   pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed')setCallInfo(old=>old?{...old,message:'Connection failed. A TURN relay may be required on this network.'}:old);};
   return pc;
  }
@@ -218,9 +221,9 @@ export default function App(){
      setCallInfo({id:data.callId,peerId:data.peerId,kind:data.kind,rate:Number(data.ratePerMinute||0),status:'ringing'});
     }else if(data.type==='call:accepted'){
      setCallInfo(old=>old?{...old,status:'active',message:'Connecting…'}:old);
-     if(callInfo?.id===data.callId&&callInfo.status==='ringing'){
-      void (async()=>{try{const stream=await prepareCallMedia(callInfo.kind);const pc=makePeerConnection(data.callId,stream);const offer=await pc.createOffer();await pc.setLocalDescription(offer);chatSocket.current?.send(JSON.stringify({type:'call:signal',callId:data.callId,signal:{description:pc.localDescription}}));}catch(e){setCallInfo(old=>old?{...old,message:e instanceof Error?e.message:'Could not start media'}:old);}})();
-     }else if(callInfo?.id===data.callId&&callInfo.status==='active'&&localMedia.current){
+     if(callInfoRef.current?.id===data.callId&&callInfoRef.current.status==='ringing'){
+      void (async()=>{try{const stream=await prepareCallMedia(callInfoRef.current!.kind);const pc=makePeerConnection(data.callId,stream);const offer=await pc.createOffer();await pc.setLocalDescription(offer);chatSocket.current?.send(JSON.stringify({type:'call:signal',callId:data.callId,signal:{description:pc.localDescription}}));}catch(e){setCallInfo(old=>old?{...old,message:e instanceof Error?e.message:'Could not start media'}:old);}})();
+     }else if(callInfoRef.current?.id===data.callId&&callInfoRef.current.status==='active'&&localMedia.current){
       makePeerConnection(data.callId,localMedia.current);
      }
     }else if(data.type==='call:signal'){
@@ -449,7 +452,7 @@ export default function App(){
   </div>
   {callInfo&&callInfo.status!=='finished'&&<section className="call-panel">
    <div className="sectionhead"><div><p className="eyebrow">{callInfo.kind.toUpperCase()} CALL</p><b>{callInfo.status==='incoming'?'Incoming call':callInfo.status==='ringing'?'Calling…':'Call connected'}</b><small>{callInfo.rate} coins per minute · caller pays</small></div></div>
-   {callInfo.kind==='video'&&<div className="call-video"><video ref={remoteVideo} autoPlay playsInline/><video ref={localVideo} autoPlay muted playsInline/></div>}
+   <audio ref={remoteAudio} autoPlay/>   {callInfo.kind==='video'&&<div className="call-video"><video ref={remoteVideo} autoPlay playsInline/><video ref={localVideo} autoPlay muted playsInline/></div>}
    {callInfo.message&&<p className="form-error">{callInfo.message}</p>}
    {callInfo.status==='incoming'?<div className="call-actions"><button className="primary" disabled={callBusy} onClick={acceptCall}>Accept</button><button className="secondary" onClick={finishCall}>Decline</button></div>:<button className="secondary" onClick={finishCall}>End call</button>}
   </section>}
