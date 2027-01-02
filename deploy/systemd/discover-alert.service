@@ -1,0 +1,13 @@
+[Unit]
+Description=Send a Discover operational alert
+
+[Service]
+Type=oneshot
+User=discover-backup
+Group=discover-backup
+EnvironmentFile=-/etc/discover/backup.env
+ExecStart=/opt/discover/deploy/monitoring/discover-alert.sh "Discover backup service failed. Check journalctl -u discover-backup.service."
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
