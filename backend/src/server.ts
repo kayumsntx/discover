@@ -142,7 +142,7 @@ function guestPermission(permission:string){
 const CoinTransactionSchema=new Schema({
   userId:{type:Schema.Types.ObjectId,required:true,index:true},
   amount:{type:Number,required:true},balanceAfter:{type:Number,default:null},
-  type:{type:String,enum:['admin_adjustment','gift_sent','referral_reward','otp_reward','daily_reward','withdrawal_hold','withdrawal_refund','recharge'],required:true},
+  type:{type:String,enum:['admin_adjustment','gift_sent','referral_reward','otp_reward','daily_reward','withdrawal_hold','withdrawal_refund','recharge','call_charge'],required:true},
   reason:{type:String,required:true,maxlength:500},source:{type:String,required:true},
   actorType:{type:String,enum:['admin','staff','system'],required:true},actorId:{type:String,required:true},
   idempotencyKey:{type:String,required:true},
@@ -150,6 +150,16 @@ const CoinTransactionSchema=new Schema({
 },{timestamps:true});
 CoinTransactionSchema.index({userId:1,idempotencyKey:1},{unique:true});
 const CoinTransaction=mongoose.models.DiscoverCoinTransaction||mongoose.model('DiscoverCoinTransaction',CoinTransactionSchema);
+
+const CallSessionSchema=new Schema({
+ callerId:{type:Schema.Types.ObjectId,required:true,index:true},recipientId:{type:Schema.Types.ObjectId,required:true,index:true},
+ kind:{type:String,enum:['audio','video'],required:true},status:{type:String,enum:['ringing','active','rejected','cancelled','ended','expired'],default:'ringing',index:true},
+ ratePerMinute:{type:Number,required:true,min:0,max:10000},startedAt:{type:Date,default:null},endedAt:{type:Date,default:null},
+ billedMinutes:{type:Number,default:0,min:0},chargedCoins:{type:Number,default:0,min:0},endReason:{type:String,default:''}
+},{timestamps:true,collection:'discovercalls'});
+CallSessionSchema.index({callerId:1,status:1});CallSessionSchema.index({recipientId:1,status:1});
+const CallSession=mongoose.models.DiscoverCallSession||mongoose.model('DiscoverCallSession',CallSessionSchema);
+
 
 
 
@@ -734,6 +744,66 @@ chatWss.on('connection', ws => {
         if(!settings?.guestEnabled||settings?.permissions?.chat!==true){ws.close(4403,'Guest chat is disabled');return;}
         if(!await consumeGuestRequest(new Types.ObjectId(userId),Number(settings.maxRequestsPerMinute)||0)){
           sendSocket(ws,{type:'error',error:'Guest request limit reached. Try again shortly.'});return;
+        }
+      }
+
+
+      if (['call:start','call:accept','call:reject','call:cancel','call:end','call:signal'].includes(String(data.type))) {
+        if(isGuest){sendSocket(ws,{type:'call:error',error:'Guest accounts cannot make or receive calls'});return;}
+        const platform:any=await getPlatformSettings();
+        if(platform.maintenanceMode||platform.chatEnabled!==true){sendSocket(ws,{type:'call:error',error:'Calling is currently disabled'});return;}
+        if(data.type==='call:start'){
+          const peerId=String(data.peerId||''),kind=data.kind==='video'?'video':data.kind==='audio'?'audio':'';
+          if(!Types.ObjectId.isValid(peerId)||peerId===userId||!kind){sendSocket(ws,{type:'call:error',error:'Invalid call recipient or type'});return;}
+          const blocked=await DiscoverBlock.exists({$or:[{blockerId:userId,blockedId:peerId},{blockerId:peerId,blockedId:userId}]});
+          if(blocked){sendSocket(ws,{type:'call:error',error:'Calling is unavailable because one account has blocked the other'});return;}
+          const [caller,recipient]=await Promise.all([User.findOne({_id:userId,accountType:'user',isActive:true}).select('_id coinBalance'),User.findOne({_id:peerId,accountType:'user',isActive:true,'profile.isComplete':true}).select('_id profile.audioCallRate profile.videoCallRate')]);
+          if(!caller||!recipient){sendSocket(ws,{type:'call:error',error:'User not found or unavailable'});return;}
+          const rate=Number(kind==='audio'?recipient.profile.audioCallRate:recipient.profile.videoCallRate);
+          if(!Number.isInteger(rate)||rate<0||rate>10000){sendSocket(ws,{type:'call:error',error:'Recipient call rate is invalid'});return;}
+          const active=await CallSession.exists({status:{$in:['ringing','active']},$or:[{callerId:userId},{recipientId:userId},{callerId:peerId},{recipientId:peerId}]});
+          if(active){sendSocket(ws,{type:'call:error',error:'One of the users is already in a call'});return;}
+          const call=await CallSession.create({callerId:userId,recipientId:peerId,kind,ratePerMinute:rate,status:'ringing'});
+          sendUser(peerId,{type:'call:incoming',callId:String(call._id),callerId:userId,kind,ratePerMinute:rate,createdAt:call.createdAt});
+          sendSocket(ws,{type:'call:ringing',callId:String(call._id),peerId,kind,ratePerMinute:rate});return;
+        }
+        const callId=String(data.callId||'');
+        if(!Types.ObjectId.isValid(callId)){sendSocket(ws,{type:'call:error',error:'Invalid call session'});return;}
+        const call:any=await CallSession.findById(callId);
+        if(!call||![String(call.callerId),String(call.recipientId)].includes(userId)){sendSocket(ws,{type:'call:error',error:'Call session not found'});return;}
+        const peerId=String(call.callerId)===userId?String(call.recipientId):String(call.callerId);
+        if(data.type==='call:accept'){
+          if(String(call.recipientId)!==userId||call.status!=='ringing'){sendSocket(ws,{type:'call:error',error:'This call cannot be accepted'});return;}
+          const updated=await CallSession.findOneAndUpdate({_id:call._id,status:'ringing'},{$set:{status:'active',startedAt:new Date()}},{new:true});
+          if(!updated){sendSocket(ws,{type:'call:error',error:'Call is no longer available'});return;}
+          const event={type:'call:accepted',callId,startedAt:updated.startedAt,ratePerMinute:updated.ratePerMinute};
+          sendUser(peerId,event);sendSocket(ws,event);return;
+        }
+        if(data.type==='call:signal'){
+          if(call.status!=='active'||!data.signal||typeof data.signal!=='object'||JSON.stringify(data.signal).length>16000){sendSocket(ws,{type:'call:error',error:'Invalid or inactive call signal'});return;}
+          sendUser(peerId,{type:'call:signal',callId,from:userId,signal:data.signal});return;
+        }
+        if(data.type==='call:reject'||data.type==='call:cancel'){
+          const permitted=data.type==='call:reject'?String(call.recipientId)===userId:String(call.callerId)===userId;
+          if(!permitted||call.status!=='ringing'){sendSocket(ws,{type:'call:error',error:'This call cannot be changed'});return;}
+          const status=data.type==='call:reject'?'rejected':'cancelled';
+          const updated=await CallSession.findOneAndUpdate({_id:call._id,status:'ringing'},{$set:{status,endedAt:new Date(),endReason:status}},{new:true});
+          if(updated){const event={type:'call:finished',callId,status,chargedCoins:0,billedMinutes:0};sendUser(peerId,event);sendSocket(ws,event);}return;
+        }
+        if(data.type==='call:end'){
+          if(call.status!=='active'){sendSocket(ws,{type:'call:error',error:'Call is not active'});return;}
+          const endedAt=new Date(),billedMinutes=call.ratePerMinute>0?Math.max(1,Math.ceil((endedAt.getTime()-new Date(call.startedAt).getTime())/60000)):0;
+          const chargedCoins=billedMinutes*Number(call.ratePerMinute||0);
+          const updated=await CallSession.findOneAndUpdate({_id:call._id,status:'active'},{$set:{status:'ended',endedAt,billedMinutes,chargedCoins,endReason:'ended'}},{new:true});
+          if(!updated){sendSocket(ws,{type:'call:error',error:'Call has already ended'});return;}
+          if(chargedCoins>0){
+            const debit=await User.findOneAndUpdate({_id:call.callerId,coinBalance:{$gte:chargedCoins}},{$inc:{coinBalance:-chargedCoins}},{new:true}).select('coinBalance');
+            if(!debit){await CallSession.updateOne({_id:call._id},{$set:{status:'expired',chargedCoins:0,billedMinutes:0,endReason:'insufficient_balance'}});const event={type:'call:finished',callId,status:'expired',chargedCoins:0,billedMinutes:0,error:'Caller had insufficient coins to settle'};sendUser(peerId,event);sendSocket(ws,event);return;}
+            try{await CoinTransaction.create({userId:call.callerId,amount:-chargedCoins,balanceAfter:Number(debit.coinBalance||0),type:'call_charge',reason:call.kind+' call · '+billedMinutes+' minute(s)',source:'call',actorType:'system',actorId:'system',idempotencyKey:'call:'+String(call._id),status:'completed'});}
+            catch(error:any){await User.updateOne({_id:call.callerId},{$inc:{coinBalance:chargedCoins}});await CallSession.updateOne({_id:call._id},{$set:{status:'expired',chargedCoins:0,billedMinutes:0,endReason:'settlement_failed'}});if(error?.code!==11000)throw error;}
+          }
+          const event={type:'call:finished',callId,status:'ended',billedMinutes,chargedCoins,ratePerMinute:call.ratePerMinute,endedAt};
+          sendUser(peerId,event);sendSocket(ws,event);return;
         }
       }
 
