@@ -165,7 +165,9 @@ export default function App(){
     room=new sdk.Room({adaptiveStream:true,dynacast:true});liveKitRoomRef.current=room;
     room.on(sdk.RoomEvent.TrackSubscribed,(track:any)=>{if(cancelled)return;const element=track.attach();if(liveRemoteContainerRef.current)liveRemoteContainerRef.current.appendChild(element);});
     room.on(sdk.RoomEvent.TrackUnsubscribed,(track:any)=>{track.detach().forEach((element:HTMLElement)=>element.remove());});
-    room.on(sdk.RoomEvent.Disconnected,()=>{if(!cancelled)setLiveMediaStatus('Media connection ended.');});
+    room.on(sdk.RoomEvent.Reconnecting,()=>{if(!cancelled)setLiveMediaStatus('Network interrupted. LiveKit is trying to reconnect…');});
+    room.on(sdk.RoomEvent.Reconnected,()=>{if(!cancelled)setLiveMediaStatus(data.role==='host'?'Reconnected. Checking camera and microphone…':'Reconnected to live stream.');});
+    room.on(sdk.RoomEvent.Disconnected,()=>{if(!cancelled)setLiveMediaStatus('Media connection ended. Rejoin the live room to reconnect.');});
     await room.connect(data.url,data.token);
     if(data.role==='host'){
      await room.localParticipant.enableCameraAndMicrophone();
