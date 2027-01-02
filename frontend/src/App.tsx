@@ -180,7 +180,7 @@ export default function App(){
  },[me]);
  useEffect(()=>{if(!token||page!=='Discover'||!platformConfig.discoverEnabled)return;fetch(API+'/features/ads?placement=discover',{headers:{Authorization:'Bearer '+token}}).then(async r=>{const d=await r.json();if(r.ok){const ads=Array.isArray(d.ads)?d.ads:[];setAdCampaigns(ads);ads.forEach((ad:AdCampaign)=>fetch(API+'/features/ads/'+ad.id+'/impression',{method:'POST',headers}).catch(()=>undefined));}}).catch(()=>undefined);},[token,page,platformConfig.discoverEnabled]);
 
- useEffect(()=>{if(!token||page!=='Live'||!platformConfig.liveEnabled||!guestCan('liveViewing'))return;let cancelled=false;const load=async()=>{try{const r=await fetch(API+'/features/live/rooms',{headers:{Authorization:'Bearer '+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not load live rooms');if(!cancelled)setLiveRooms(d.rooms||[]);}catch(e){if(!cancelled)setLiveNotice(e instanceof Error?e.message:'Could not load live rooms');}};void load();const timer=window.setInterval(load,15000);return()=>{cancelled=true;window.clearInterval(timer);};},[token,page,platformConfig.liveEnabled,accountType,guestPermissions]);
+ useEffect(()=>{if(!token||page!=='Live'||!platformConfig.liveEnabled||!guestCan('liveViewing'))return;let cancelled=false;const load=async()=>{try{const [roomsResponse,eventsResponse]=await Promise.all([fetch(API+'/features/live/rooms',{headers:{Authorization:'Bearer '+token}}),fetch(API+'/features/live/events',{headers:{Authorization:'Bearer '+token}})]);const roomsData=await roomsResponse.json(),eventsData=await eventsResponse.json();if(!roomsResponse.ok)throw new Error(roomsData.error||'Could not load live rooms');if(!cancelled){setLiveRooms(roomsData.rooms||[]);if(eventsResponse.ok)setLiveEvents(eventsData.events||[]);}if(guestCan('liveHosting')){const mine=await fetch(API+'/features/live/events/mine',{headers:{Authorization:'Bearer '+token}});const md=await mine.json();if(!cancelled&&mine.ok)setMyLiveEvents(md.events||[]);}}catch(e){if(!cancelled)setLiveNotice(e instanceof Error?e.message:'Could not load live data');}};void load();const timer=window.setInterval(load,15000);return()=>{cancelled=true;window.clearInterval(timer);};},[token,page,platformConfig.liveEnabled,accountType,guestPermissions]);
  useEffect(()=>{if(!liveRoom||!token)return;const timer=window.setInterval(()=>fetch(API+'/features/live/rooms/'+liveRoom.id+'/heartbeat',{method:'POST',headers}).catch(()=>undefined),20000);return()=>window.clearInterval(timer);},[liveRoom?.id,token]);
  useEffect(()=>{
   let cancelled=false;let room:any=null;
@@ -210,8 +210,31 @@ export default function App(){
   return()=>{cancelled=true;if(room){room.disconnect();if(liveKitRoomRef.current===room)liveKitRoomRef.current=null;}if(liveLocalVideoRef.current)liveLocalVideoRef.current.srcObject=null;if(liveRemoteContainerRef.current)liveRemoteContainerRef.current.replaceChildren();};
  },[liveRoom?.id,token]);
 
+ async function loadLiveEvents(){
+  try{
+   const r=await fetch(API+'/features/live/events',{headers});const d=await r.json();if(r.ok)setLiveEvents(d.events||[]);
+   if(guestCan('liveHosting')){const mine=await fetch(API+'/features/live/events/mine',{headers});const md=await mine.json();if(mine.ok)setMyLiveEvents(md.events||[]);}
+  }catch{}
+ }
+ async function createLiveEvent(e:React.FormEvent){
+  e.preventDefault();if(liveEventBusy)return;setLiveEventBusy(true);setLiveEventNotice('');
+  try{const r=await fetch(API+'/features/live/events',{method:'POST',headers,body:JSON.stringify({title:liveEventTitle,category:liveEventCategory,description:liveEventDescription,scheduledAt:new Date(liveEventScheduledAt).toISOString()})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not schedule live event');setLiveEventTitle('');setLiveEventDescription('');setLiveEventNotice('Live event scheduled.');await loadLiveEvents();}
+  catch(e){setLiveEventNotice(e instanceof Error?e.message:'Could not schedule live event');}finally{setLiveEventBusy(false);}
+ }
+ async function startLiveEvent(event:LiveEvent){
+  setLiveEventBusy(true);setLiveEventNotice('');
+  try{const r=await fetch(API+'/features/live/events/'+event.id+'/start',{method:'POST',headers,body:'{}'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not start event');setLiveRoom(d.room);setLiveEventNotice(d.notice||'Event started.');await Promise.all([loadLiveRooms(),loadLiveEvents()]);}
+  catch(e){setLiveEventNotice(e instanceof Error?e.message:'Could not start event');}finally{setLiveEventBusy(false);}
+ }
+ async function cancelLiveEvent(event:LiveEvent){
+  setLiveEventBusy(true);setLiveEventNotice('');
+  try{const r=await fetch(API+'/features/live/events/'+event.id+'/cancel',{method:'POST',headers,body:'{}'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not cancel event');setLiveEventNotice('Scheduled event cancelled.');await loadLiveEvents();}
+  catch(e){setLiveEventNotice(e instanceof Error?e.message:'Could not cancel event');}finally{setLiveEventBusy(false);}
+ }
  async function createLiveRoom(e:React.FormEvent){e.preventDefault();if(!liveRoomTitle.trim()||liveBusy)return;setLiveBusy(true);setLiveNotice('');try{const r=await fetch(API+'/features/live/rooms',{method:'POST',headers,body:JSON.stringify({title:liveRoomTitle,category:liveRoomCategory})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not create live room');setLiveRoom(d.room);setLiveRoomTitle('');setLiveNotice(d.notice||'Live room created.');await loadLiveRooms();}catch(e){setLiveNotice(e instanceof Error?e.message:'Could not create live room');}finally{setLiveBusy(false);}}
  async function loadLiveRooms(){try{const r=await fetch(API+'/features/live/rooms',{headers});const d=await r.json();if(r.ok)setLiveRooms(d.rooms||[]);}catch{}}
+ async function toggleLiveCamera(){const participant=liveKitRoomRef.current?.localParticipant;if(!participant)return;try{const next=!liveCameraEnabled;await participant.setCameraEnabled(next);setLiveCameraEnabled(next);}catch(e){setLiveNotice(e instanceof Error?e.message:'Could not change camera state');}}
+ async function toggleLiveMicrophone(){const participant=liveKitRoomRef.current?.localParticipant;if(!participant)return;try{const next=!liveMicrophoneEnabled;await participant.setMicrophoneEnabled(next);setLiveMicrophoneEnabled(next);}catch(e){setLiveNotice(e instanceof Error?e.message:'Could not change microphone state');}}
  async function joinLiveRoom(room:LiveRoom){setLiveBusy(true);setLiveNotice('');try{const r=await fetch(API+'/features/live/rooms/'+room.id+'/join',{method:'POST',headers,body:'{}'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not join live room');setLiveRoom({...room,...d.room});setLiveNotice(d.notice||'Joined room.');}catch(e){setLiveNotice(e instanceof Error?e.message:'Could not join live room');}finally{setLiveBusy(false);}}
  async function leaveLiveRoom(){if(!liveRoom)return;setLiveBusy(true);try{await fetch(API+'/features/live/rooms/'+liveRoom.id+'/leave',{method:'POST',headers,body:'{}'});setLiveRoom(null);await loadLiveRooms();}finally{setLiveBusy(false);}}
  async function endLiveRoom(){if(!liveRoom)return;setLiveBusy(true);try{const r=await fetch(API+'/features/live/rooms/'+liveRoom.id+'/end',{method:'POST',headers,body:'{}'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not end room');setLiveRoom(null);setLiveNotice('Live room ended.');await loadLiveRooms();}catch(e){setLiveNotice(e instanceof Error?e.message:'Could not end room');}finally{setLiveBusy(false);}}
