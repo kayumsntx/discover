@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import './admin.css';
 
-type AdminUser={id:string;email:string;phone:string;displayName:string;avatarUrl:string;isActive:boolean;coinBalance:number;diamondBalance:number;createdAt:string|null};
+type AdminUser={id:string;email:string;phone:string;displayName:string;avatarUrl:string;isActive:boolean;coinBalance:number;diamondBalance:number;accountKind:'human'|'ai'|'virtual'|'official';createdAt:string|null};
 type Staff={id:string;name:string;email:string;permissions:string[];isActive:boolean;createdAt?:string};
 type GuestAccount={id:string;displayName:string;isActive:boolean;expiresAt:string|null;createdAt:string|null;balance:number};
 type Permission='overview:view'|'users:view'|'users:ban'|'users:unban'|'users:delete'|'coins:adjust'|'verification:view'|'verification:review'|'reports:view'|'reports:review'|'gifts:view'|'gifts:manage'|'rewards:view'|'rewards:manage'|'support:view'|'support:reply'|'support:manage'|'agents:view'|'agents:manage'|'withdrawals:view'|'withdrawals:review'|'withdrawals:manage'|'platform:view'|'platform:manage'|'audit:view'|'analytics:view'|'ads:view'|'ads:manage';
@@ -311,6 +311,7 @@ export default function Admin(){
    window.setTimeout(()=>URL.revokeObjectURL(url),60000);
   }catch(e){setError(e instanceof Error?e.message:'Could not open verification photo');}
  }
+ async function updateAccountKind(userId:string,accountKind:string){setError('');try{await request('/users/'+userId+'/account-kind',{method:'PATCH',body:JSON.stringify({accountKind})});setUsers(old=>old.map(u=>u.id===userId?{...u,accountKind:accountKind as AdminUser['accountKind']}:u));}catch(e){setError(e instanceof Error?e.message:'Could not update account designation');}}
  async function adjustDiamonds(e:React.FormEvent){e.preventDefault();if(!diamondId||!diamondKey)return;setDiamondBusy(true);setError('');try{await request('/users/'+diamondId+'/diamonds',{method:'PATCH',body:JSON.stringify({amount:Number(diamondAmount),reason:diamondReason,idempotencyKey:diamondKey})});setDiamondId('');setDiamondAmount('');setDiamondReason('');setDiamondKey('');await load();}catch(e){setError(e instanceof Error?e.message:'Diamond adjustment failed');}finally{setDiamondBusy(false);}}
  async function adjustCoins(e:React.FormEvent){
   e.preventDefault();if(!coinId||!coinKey)return;
@@ -411,10 +412,10 @@ export default function Admin(){
 
    {section==='users'&&can('users:view')&&<section className="admin-panel">
     <div className="admin-user-tools"><input placeholder="Search name, email or phone" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&search()}/><button onClick={search}>Search</button></div>
-    <div className="admin-table-wrap"><table><thead><tr><th>User</th><th>Contact</th><th>Coins</th><th>Diamonds</th><th>Status</th><th>Action</th></tr></thead><tbody>
+    <div className="admin-table-wrap"><table><thead><tr><th>User</th><th>Contact</th><th>Coins</th><th>Diamonds</th><th>Account type</th><th>Status</th><th>Action</th></tr></thead><tbody>
      {users.map(u=><tr key={u.id}>
       <td><b>{u.displayName||'Unnamed user'}</b><small>{u.id}</small></td>
-      <td>{u.email||u.phone||'—'}</td><td><b>{u.coinBalance.toLocaleString()}</b></td><td><b>{u.diamondBalance.toLocaleString()}</b></td>
+      <td>{u.email||u.phone||'—'}</td><td><b>{u.coinBalance.toLocaleString()}</b></td><td><b>{u.diamondBalance.toLocaleString()}</b></td><td><select value={u.accountKind||'human'} disabled={!can('users:manage')} onChange={e=>updateAccountKind(u.id,e.target.value)}><option value="human">Human</option><option value="ai">AI account</option><option value="virtual">Virtual account</option><option value="official">Official account</option></select></td>
       <td><i className={u.isActive?'status-on':'status-off'}/>{u.isActive?'Active':'Banned'}</td>
       <td>
        {can('coins:adjust')&&<button className="admin-unban" onClick={()=>{setCoinId(u.id);setCoinAmount('');setCoinReason('');setCoinKey(crypto.randomUUID());}}>Adjust coins</button>}{' '}{can('diamonds:adjust')&&<button className="admin-unban" onClick={()=>{setDiamondId(u.id);setDiamondAmount('');setDiamondReason('');setDiamondKey(crypto.randomUUID());}}>Adjust Diamonds</button>}
