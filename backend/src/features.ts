@@ -185,7 +185,10 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
  });
  router.get('/gifts/received',auth,async(req:AuthRequest,res)=>{
   const received=await GiftEvent.find({recipientId:req.userId}).sort({createdAt:-1}).limit(100).lean();
-  return res.json({gifts:received});
+  const senderIds=[...new Set(received.map((gift:any)=>String(gift.senderId)))];
+  const senders=await User.find({_id:{$in:senderIds}}).select('profile.displayName profile.avatarUrl').lean();
+  const byId=new Map(senders.map((user:any)=>[String(user._id),user]));
+  return res.json({gifts:received.map((gift:any)=>{const sender:any=byId.get(String(gift.senderId));return{id:String(gift._id),giftId:gift.giftId,giftName:gift.giftName,quantity:gift.quantity,totalCoins:gift.totalCoins,senderName:sender?.profile?.displayName||'Discover user',senderAvatar:sender?.profile?.avatarUrl||'',createdAt:gift.createdAt||null};})});
  });
  return router;
 }
