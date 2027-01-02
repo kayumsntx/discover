@@ -8,7 +8,7 @@ A discovery and communication platform for apps, websites, tools, communities an
 - Chat: private messaging, audio/video call controls and authenticated WebRTC signalling; production TURN relay and call recovery are still required.
 - Wallet: rewards, coins and transaction history (planned).
 - Me: profile and settings.
-- Live: room lifecycle, viewer presence and Admin moderation are implemented; LiveKit room token and browser media connection integration are implemented; self-hosted server configuration and end-to-end network testing remain required.
+- Live: room lifecycle, viewer presence and Admin moderation are implemented; LiveKit room tokens, browser media connection, reconnect status and Admin viewer removal are implemented; self-hosted server configuration and end-to-end network testing remain required.
 - Admin: platform settings, live moderation and operational controls.
 
 ## Development
