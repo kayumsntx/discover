@@ -8,7 +8,7 @@ A discovery and communication platform for apps, websites, tools, communities an
 - Chat: persistent private and group message history in MongoDB, authenticated real-time messaging, and audio/video call controls with WebRTC signalling; production TURN relay and call recovery are still required.
 - Wallet: server-authoritative Coin and Diamond ledgers, Daily Rewards, manual BDT recharge review, Binance Pay USDT checkout and verified payment settlement. See [Binance Pay setup](docs/BINANCE-PAY.md).
 - Me: profile and settings.
-- Live: room lifecycle, viewer presence and Admin moderation are implemented; LiveKit room tokens, browser media connection, reconnect status and Admin viewer removal are implemented; self-hosted server configuration and end-to-end network testing remain required.
+- Live: room lifecycle, viewer presence, Admin moderation, scheduled events and Creator Studio controls are implemented; LiveKit room tokens, browser media connection, reconnect status, camera/microphone controls and Admin viewer removal are implemented; self-hosted server configuration and end-to-end network testing remain required.
 - Agents: referral attribution and automatic BDT commission accrual on approved referred-user manual BDT recharges; commission payout is still manual. See [Agent program and commission settlement](docs/AGENTS.md).
 - Notifications: persistent in-app follower notifications with authenticated 15-second refresh while signed in; browser push delivery and additional event types remain future work.
 - Admin: platform settings, live moderation and operational controls.
@@ -38,6 +38,10 @@ See [Calling protocol](docs/CALLING.md) for event payloads and current limitatio
 
 
 ## Live streaming control plane
+
+Hosts can schedule up to five upcoming events, start a scheduled event within its start window, manage the event schedule from Creator Studio, and toggle their camera/microphone while broadcasting. Admins can review and cancel upcoming events. Scheduled reminders and calendar integrations remain future work.
+
+
 
 The Live module supports room creation, active-room discovery, viewer join/leave and heartbeat presence, host room termination, user reports, and Admin/Staff moderation. Room and viewer state is persisted in MongoDB. The current implementation intentionally reports `mediaAvailable: false`: it does not ingest, encode, relay, or play live audio/video. Configure and test a media server/provider (including authenticated ingest/playback credentials, moderation hooks, and network capacity) before enabling actual broadcasting.
 
