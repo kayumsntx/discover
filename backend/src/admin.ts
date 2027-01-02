@@ -393,6 +393,9 @@ router.patch('/live/reports/:id',access('reports:review'),async(req:AdminRequest
 });
 router.post('/live/rooms/:id/terminate',access('reports:review'),async(req:AdminRequest,res)=>{
  const id=String(req.params.id);if(!mongoose.Types.ObjectId.isValid(id))return res.status(400).json({error:'Invalid live room'});
+ const existing:any=await AdminLiveRoom.findOne({_id:id,status:'live'}).select('mediaProvider mediaRoomId');
+ if(!existing)return res.status(404).json({error:'Active live room not found'});
+ if(existing.mediaProvider==='livekit'&&existing.mediaRoomId&&liveKitConfigured()){try{await terminateLiveKitRoom(existing.mediaRoomId);}catch(error){console.error('[ADMIN LIVEKIT TERMINATION]',error);return res.status(502).json({error:'Could not terminate the LiveKit media room. Retry after checking the media server.'});}}
  const room:any=await AdminLiveRoom.findOneAndUpdate({_id:id,status:'live'},{$set:{status:'terminated',endedAt:new Date(),endedBy:req.actorId||'admin'}},{new:true});
  if(!room)return res.status(404).json({error:'Active live room not found'});
  await Promise.all([
