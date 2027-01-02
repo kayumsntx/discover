@@ -96,6 +96,20 @@ const LiveReportSchema=new Schema({
  status:{type:String,enum:['pending','reviewed','dismissed'],default:'pending',index:true},reviewNote:{type:String,default:''},reviewedBy:{type:String,default:''},reviewedAt:{type:Date,default:null}
 },{timestamps:true,collection:'discoverlivereports'});
 const LiveReport=mongoose.models.DiscoverLiveReport||mongoose.model('DiscoverLiveReport',LiveReportSchema);
+const LiveEventSchema=new Schema({
+ hostId:{type:Schema.Types.ObjectId,required:true,index:true},
+ title:{type:String,required:true,maxlength:80},
+ category:{type:String,default:'General',maxlength:40},
+ description:{type:String,default:'',maxlength:500},
+ scheduledAt:{type:Date,required:true,index:true},
+ status:{type:String,enum:['scheduled','starting','live','ended','cancelled','expired'],default:'scheduled',index:true},
+ roomId:{type:Schema.Types.ObjectId,default:null,index:true},
+ startedAt:{type:Date,default:null},
+ endedAt:{type:Date,default:null}
+},{timestamps:true,collection:'discoverliveevents'});
+LiveEventSchema.index({status:1,scheduledAt:1});
+LiveEventSchema.index({hostId:1,status:1});
+const LiveEvent=mongoose.models.DiscoverLiveEvent||mongoose.model('DiscoverLiveEvent',LiveEventSchema);
 
 function validId(value:string){return Types.ObjectId.isValid(value);}
 export default function createFeatureRouter(auth:Middleware,guestPermission:(key:string)=>Middleware){
@@ -289,6 +303,57 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   const wsUrl=String(process.env.LIVEKIT_URL);
   return res.json({url:wsUrl,token:liveKitToken(String(req.userId),room.mediaRoomId,isHost),role:isHost?'host':'viewer',expiresIn:600});
  });
+ router.get('/live/events',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
+  const platform:any=await getPlatformSettings();
+  if(platform.maintenanceMode||platform.liveEnabled!==true)return res.status(503).json({error:'Live streaming is currently disabled'});
+  const now=new Date();
+  await LiveEvent.updateMany({status:'scheduled',scheduledAt:{$lt:new Date(now.getTime()-2*60*60*1000)}},{$set:{status:'expired'}});
+  const events:any[]=await LiveEvent.find({status:{$in:['scheduled','live']},scheduledAt:{$gte:new Date(now.getTime()-2*60*60*1000)}}).sort({scheduledAt:1}).limit(100).lean();
+  const hosts:any[]=events.length?await User.find({_id:{$in:events.map(event=>event.hostId)}}).select('profile.displayName profile.avatarUrl').lean():[];
+  const hostMap=new Map(hosts.map((host:any)=>[String(host._id),host]));
+  return res.json({events:events.map(event=>{const host:any=hostMap.get(String(event.hostId));return{id:String(event._id),hostId:String(event.hostId),hostName:host?.profile?.displayName||'Discover host',hostAvatar:host?.profile?.avatarUrl||'',title:event.title,category:event.category,description:event.description,scheduledAt:event.scheduledAt,status:event.status,roomId:event.roomId?String(event.roomId):null,startedAt:event.startedAt};})});
+ });
+ router.get('/live/events/mine',auth,guestPermission('liveHosting'),async(req:AuthRequest,res)=>{
+  const events=await LiveEvent.find({hostId:req.userId,status:{$in:['scheduled','starting','live','ended','cancelled','expired']}}).sort({scheduledAt:-1}).limit(30).lean();
+  return res.json({events:events.map((event:any)=>({id:String(event._id),title:event.title,category:event.category,description:event.description,scheduledAt:event.scheduledAt,status:event.status,roomId:event.roomId?String(event.roomId):null,startedAt:event.startedAt,endedAt:event.endedAt}))});
+ });
+ router.post('/live/events',auth,guestPermission('liveHosting'),async(req:AuthRequest,res)=>{
+  const platform:any=await getPlatformSettings();
+  if(platform.maintenanceMode||platform.liveEnabled!==true)return res.status(503).json({error:'Live streaming is currently disabled'});
+  const title=String(req.body.title||'').trim(),category=String(req.body.category||'General').trim()||'General',description=String(req.body.description||'').trim();
+  const scheduledAt=new Date(String(req.body.scheduledAt||''));
+  if(!title||title.length>80||category.length>40||description.length>500||Number.isNaN(scheduledAt.getTime()))return res.status(400).json({error:'Enter a valid title, category, description and schedule time'});
+  const now=Date.now();
+  if(scheduledAt.getTime()<now+5*60*1000||scheduledAt.getTime()>now+30*24*60*60*1000)return res.status(400).json({error:'Schedule the event at least 5 minutes and no more than 30 days ahead'});
+  const upcomingCount=await LiveEvent.countDocuments({hostId:req.userId,status:'scheduled',scheduledAt:{$gte:new Date()}});
+  if(upcomingCount>=5)return res.status(429).json({error:'You can have up to 5 upcoming live events'});
+  const event=await LiveEvent.create({hostId:req.userId,title,category,description,scheduledAt,status:'scheduled'});
+  return res.status(201).json({ok:true,event:{id:String(event._id),title:event.title,category:event.category,description:event.description,scheduledAt:event.scheduledAt,status:event.status}});
+ });
+ router.post('/live/events/:id/cancel',auth,guestPermission('liveHosting'),async(req:AuthRequest,res)=>{
+  const id=String(req.params.id||'');if(!validId(id))return res.status(400).json({error:'Invalid live event'});
+  const event=await LiveEvent.findOneAndUpdate({_id:id,hostId:req.userId,status:'scheduled'},{$set:{status:'cancelled'}},{new:true});
+  if(!event)return res.status(404).json({error:'Upcoming event not found or already started'});
+  return res.json({ok:true,status:event.status});
+ });
+ router.post('/live/events/:id/start',auth,guestPermission('liveHosting'),async(req:AuthRequest,res)=>{
+  const platform:any=await getPlatformSettings();
+  if(platform.maintenanceMode||platform.liveEnabled!==true)return res.status(503).json({error:'Live streaming is currently disabled'});
+  const id=String(req.params.id||'');if(!validId(id))return res.status(400).json({error:'Invalid live event'});
+  const now=Date.now();
+  const event:any=await LiveEvent.findOneAndUpdate({_id:id,hostId:req.userId,status:'scheduled',scheduledAt:{$gte:new Date(now-2*60*60*1000),$lte:new Date(now+15*60*1000)}},{$set:{status:'starting'}},{new:true});
+  if(!event)return res.status(409).json({error:'Event can start 15 minutes before its scheduled time and up to 2 hours after it'});
+  try{
+   if(await LiveRoom.exists({hostId:req.userId,status:'live'})){await LiveEvent.updateOne({_id:event._id,status:'starting'},{$set:{status:'scheduled'}});return res.status(409).json({error:'You already have an active live room'});}
+   const host:any=await User.findById(req.userId).select('_id profile.displayName profile.avatarUrl');
+   if(!host)throw new Error('Host account not found');
+   const room:any=await LiveRoom.create({hostId:req.userId,title:event.title,category:event.category,status:'live',mediaProvider:liveKitConfigured()?'livekit':'not_configured',mediaRoomId:''});
+   if(liveKitConfigured()){room.mediaRoomId='discover-'+String(room._id);await room.save();}
+   event.status='live';event.roomId=room._id;event.startedAt=new Date();await event.save();
+   await User.updateOne({_id:req.userId},{$set:{'profile.isLive':true}});
+   return res.status(201).json({ok:true,eventId:String(event._id),room:{id:String(room._id),hostId:String(req.userId),hostName:host.profile?.displayName||'Host',hostAvatar:host.profile?.avatarUrl||'',title:room.title,category:room.category,viewerCount:0,startedAt:room.startedAt,mediaAvailable:liveKitConfigured(),mediaProvider:liveKitConfigured()?'livekit':'not_configured'},notice:liveKitConfigured()?'Event started. Connect your camera and microphone to begin broadcasting.':'Event started, but LiveKit media is not configured.'});
+  }catch(error){await LiveEvent.updateOne({_id:event._id,status:'starting'},{$set:{status:'scheduled'}});console.error('[LIVE EVENT START ERROR]',error);return res.status(500).json({error:error instanceof Error?error.message:'Could not start live event'});}
+ });
  router.get('/live/rooms',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
   await LiveParticipant.updateMany({status:'joined',lastSeenAt:{$lt:new Date(Date.now()-90000)}},{$set:{status:'left',leftAt:new Date()}});
   const platform:any=await getPlatformSettings();
@@ -348,7 +413,7 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   if(activeRoom.mediaProvider==='livekit'&&activeRoom.mediaRoomId){try{await terminateLiveKitRoom(activeRoom.mediaRoomId);}catch(error){console.error('[LIVEKIT ROOM TERMINATION]',error);return res.status(502).json({error:'Could not terminate the LiveKit media room. Retry after checking the media server.'});}}
   const room:any=await LiveRoom.findOneAndUpdate({_id:roomId,hostId:req.userId,status:'live'},{$set:{status:'ended',endedAt:new Date(),endedBy:String(req.userId)}},{new:true});
   if(!room)return res.status(409).json({error:'Live room changed before it could be ended'});
-  await Promise.all([User.updateOne({_id:req.userId},{$set:{'profile.isLive':false}}),LiveParticipant.updateMany({roomId:room._id,status:'joined'},{$set:{status:'left',leftAt:new Date()}})]);
+  await Promise.all([User.updateOne({_id:req.userId},{$set:{'profile.isLive':false}}),LiveParticipant.updateMany({roomId:room._id,status:'joined'},{$set:{status:'left',leftAt:new Date()}}),LiveEvent.updateMany({roomId:room._id,status:'live'},{$set:{status:'ended',endedAt:new Date()}})]);
   return res.json({ok:true,roomId:String(room._id)});
  });
  router.post('/live/rooms/:id/report',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
