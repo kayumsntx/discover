@@ -75,6 +75,8 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
  router.post('/follows/:userId',auth,guestPermission('follow'),async(req:AuthRequest,res)=>{
   const target=String(req.params.userId||'');
   if(!validId(target)||target===String(req.userId))return res.status(400).json({error:'Invalid follow target'});
+  const blocked=await Block.exists({$or:[{blockerId:req.userId,blockedId:target},{blockerId:target,blockedId:req.userId}]});
+  if(blocked)return res.status(403).json({error:'You cannot follow a user when either account has blocked the other'});
   const account=await User.findOne({_id:target,accountType:{$ne:'guest'}}).select('_id');
   if(!account)return res.status(404).json({error:'User not found'});
   let created=false;
