@@ -13,6 +13,20 @@ All routes are mounted under `/api/features` and require the normal Discover bea
 - `POST /live/rooms/:id/report` — submit a moderation report.
 - `POST /live/rooms/:id/token` — receive a short-lived LiveKit token after platform, Guest permission, room membership and block checks.
 
+## Creator Studio and scheduled events
+
+Full accounts and Guest accounts permitted by the Admin-controlled `liveHosting` permission can schedule up to five upcoming Live events. An event includes a title, category, optional description and scheduled start time.
+
+- `GET /live/events` — list scheduled and currently live events.
+- `GET /live/events/mine` — list the signed-in host's event history and upcoming schedule.
+- `POST /live/events` — schedule an event with `{ "title": "...", "category": "Music", "description": "...", "scheduledAt": "ISO-8601" }`.
+- `POST /live/events/:id/start` — start a scheduled event as a Live room. The host can start 15 minutes before the scheduled time and up to two hours after it.
+- `POST /live/events/:id/cancel` — cancel an upcoming event owned by the signed-in host.
+
+Events must be scheduled at least five minutes and no more than 30 days ahead. Events more than two hours past their scheduled start are marked expired when the public event list is refreshed. Ending a room or Admin termination marks its linked event ended. The Admin Live Moderation panel can review upcoming events and cancel scheduled events.
+
+The Creator Studio page shows the host's schedule, upcoming community events and the active room. Hosts can turn their LiveKit camera and microphone on or off while broadcasting. Scheduled-event reminders, calendar integrations, co-host invitations, event chat and attendance analytics are not included yet.
+
 ## Admin moderation
 
 The Admin Panel Live Moderation section lists active rooms, pending reports and joined viewers. Staff/Admin with `reports:view` can inspect active viewer presence. Staff/Admin with `reports:review` can remove an active viewer from the LiveKit room, terminate a room, mark reports reviewed, or dismiss reports. Admin actions are recorded by the existing Admin audit middleware.
