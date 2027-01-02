@@ -217,6 +217,8 @@ export default function App(){
      ));
     }else if(data.type==='call:incoming'){
      setCallInfo({id:data.callId,peerId:data.callerId,kind:data.kind,rate:Number(data.ratePerMinute||0),status:'incoming'});
+     setPage('Chat');
+     void fetch(API+'/profiles/'+data.callerId,{headers}).then(async response=>{const profileData=await response.json();if(response.ok&&profileData.profile){setPeerProfiles(old=>({...old,[data.callerId]:profileData.profile}));setChat(profileData.profile);}}).catch(()=>undefined);
     }else if(data.type==='call:ringing'){
      setCallInfo({id:data.callId,peerId:data.peerId,kind:data.kind,rate:Number(data.ratePerMinute||0),status:'ringing'});
     }else if(data.type==='call:accepted'){
