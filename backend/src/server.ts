@@ -262,15 +262,16 @@ app.post('/api/auth/register',async(req,res)=>{
     const referralBonus=Math.max(0,Math.min(100000,Number(rewardSettings.referralSignupBonusCoins)||0));
     let ownReferralCode=newReferralCode();
     for(let attempt=0;attempt<3&&await User.exists({referralCode:ownReferralCode});attempt++)ownReferralCode=newReferralCode();
-    const user=await User.create({email:email||undefined,phone:phone||undefined,passwordHash:await hashPassword(password),accountType:'user',referralCode:ownReferralCode,referredBy:referrer?referrer._id:null,referredByAgent:agentReferrer?agentReferrer._id:null,coinBalance:referrer?referralBonus:0,coinAppliedOps:referrer?{'referral_signup_bonus':true}:{},profile:{displayName,birthday,isComplete:false}});
+    const user=await User.create({email:email||undefined,phone:phone||undefined,passwordHash:await hashPassword(password),accountType:'user',referralCode:ownReferralCode,referredBy:referrer?referrer._id:null,referredByAgent:agentReferrer?agentReferrer._id:null,coinBalance:(referrer||agentReferrer)?referralBonus:0,coinAppliedOps:(referrer||agentReferrer)?{'referral_signup_bonus':true}:{},profile:{displayName,birthday,isComplete:false}});
     if(agentReferrer)await Agent.updateOne({_id:agentReferrer._id},{$inc:{referralCount:1}});
+    if(agentReferrer&&referralBonus>0)await CoinTransaction.create({userId:user._id,amount:referralBonus,balanceAfter:referralBonus,type:'referral_reward',reason:'Agent referral signup reward',source:'agent_referral',actorType:'system',actorId:'system',idempotencyKey:'referral_signup_bonus',status:'completed'});
     if(referrer){
       await CoinTransaction.create({userId:user._id,amount:referralBonus,balanceAfter:referralBonus,type:'referral_reward',reason:'Welcome referral reward',source:'referral',actorType:'system',actorId:'system',idempotencyKey:'referral_signup_bonus',status:'completed'});
       await User.updateOne({_id:referrer._id},{$inc:{referralCount:1}});
       await awardReferralCoins(referrer._id,'referral-'+String(user._id),'Referral signup reward',referralBonus);
     }
     const token=await issueSession(user._id);
-    return res.status(201).json({token,user:publicProfile(user),referral:{applied:!!referrer,agentApplied:!!agentReferrer,bonusCoins:referrer?referralBonus:0}});
+    return res.status(201).json({token,user:publicProfile(user),referral:{applied:!!referrer,agentApplied:!!agentReferrer,bonusCoins:(referrer||agentReferrer)?referralBonus:0}});
   }catch(error:any){
     if(error?.code===11000)return res.status(409).json({error:'Account or referral code already exists'});
     console.error('[REGISTER ERROR]',error);
