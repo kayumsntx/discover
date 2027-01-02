@@ -500,6 +500,46 @@ app.get('/api/discover/profiles',auth,guestPermission('discover'),async(req:Auth
   }
   res.json({profiles:users.map(publicProfile)});
 });
+app.get('/api/randoms/matches',auth,guestPermission('randoms'),async(req:AuthedRequest,res)=>{
+  if(req.accountType==='guest'){
+    const settings:any=await getGuestSettings();
+    if(settings?.permissions?.profileViewing!==true)return res.status(403).json({error:'Guest profile viewing is disabled'});
+  }
+  const gender=String(req.query.gender||'').trim().toLowerCase();
+  const country=String(req.query.country||'').trim().toUpperCase();
+  const language=String(req.query.language||'').trim().slice(0,40);
+  const limit=Math.max(1,Math.min(24,Number(req.query.limit)||12));
+  const excluded=String(req.query.exclude||'').split(',').map(value=>value.trim()).filter(value=>Types.ObjectId.isValid(value)).slice(0,50);
+  if(gender&&!['male','female','other'].includes(gender))return res.status(400).json({error:'Invalid gender filter'});
+  if(country&&!/^[A-Z]{2,3}$/.test(country))return res.status(400).json({error:'Country filter must be a 2 or 3 character code'});
+  const viewer=await User.findById(req.userId).select('profile').lean();
+  if(!viewer)return res.status(404).json({error:'Account not found'});
+  const followed=await DiscoverFollow.find({followerId:req.userId}).distinct('followingId');
+  const blockedRows=await DiscoverBlock.find({$or:[{blockerId:req.userId},{blockedId:req.userId}]}).select('blockerId blockedId').lean();
+  const blockedIds=blockedRows.map((row:any)=>String(row.blockerId)===String(req.userId)?row.blockedId:row.blockerId);
+  const match:any={$and:[publicUserFilter(),{'profile.isComplete':true,isActive:true},{_id:{$nin:[req.userId,...excluded,...blockedIds]}},{$or:[{'profile.visibility':{$in:['public',null]}},{_id:{$in:followed}}]}]};
+  if(gender)match.$and.push({'profile.gender':gender});
+  if(country)match.$and.push({'profile.country':country});
+  if(language)match.$and.push({'profile.language':{$regex:language.replace(/[.*+?^$|()\[\]{}\\]/g,'\\app.get('/api/randoms/profile',auth,'),$options:'i'}});
+  const candidates=await User.aggregate([{$match:match},{$sample:{size:100}},{$project:{profile:1,verification:1,referralCode:1,referralCount:1,accountKind:1}}]);
+  const ownCountry=String(viewer.profile?.country||'').trim().toUpperCase(),ownLanguage=String(viewer.profile?.language||'').trim().toLowerCase();
+  const ranked=candidates.map((candidate:any)=>{
+    const reasons:string[]=[];let score=35;
+    const candidateCountry=String(candidate.profile?.country||'').trim().toUpperCase();
+    const candidateLanguage=String(candidate.profile?.language||'').trim().toLowerCase();
+    if(ownCountry&&candidateCountry&&ownCountry===candidateCountry){score+=25;reasons.push('Same country');}
+    if(ownLanguage&&candidateLanguage&&ownLanguage===candidateLanguage){score+=35;reasons.push('Same language');}
+    if(candidate.verification?.status==='verified'){score+=5;reasons.push('Verified profile');}
+    if(candidate.accountKind&&candidate.accountKind!=='human')reasons.push(candidate.accountKind+' account');
+    return {profile:publicProfile(candidate),matchScore:Math.min(100,score),matchReasons:reasons};
+  }).sort((a:any,b:any)=>b.matchScore-a.matchScore);
+  const results=ranked.slice(0,limit);
+  if(req.accountType==='guest'&&results.length){
+    const settings:any=await getGuestSettings();
+    if(!await consumeGuestProfiles(req.userId!,results.length,Number(settings.maxProfilesPerDay)||0))return res.status(429).json({error:'Daily Guest profile viewing limit reached'});
+  }
+  return res.json({matches:results,totalCandidates:candidates.length});
+});
 app.get('/api/randoms/profile',auth,guestPermission('randoms'),async(req:AuthedRequest,res)=>{
   if(req.accountType==='guest'){
     const settings:any=await getGuestSettings();
