@@ -618,6 +618,7 @@ const GroupMessageSchema=new Schema({
   text:{type:String,required:true,maxlength:2000}
 },{timestamps:true,collection:'discovergroupmessages'});
 GroupMessageSchema.index({groupId:1,createdAt:-1,_id:-1});
+const GroupMessage=mongoose.models.DiscoverGroupMessage||mongoose.model('DiscoverGroupMessage',GroupMessageSchema);
 
 function parsePublicUserId(value:string){
   const normalized=String(value||'').trim().toUpperCase();
