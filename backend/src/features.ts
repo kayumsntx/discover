@@ -205,6 +205,7 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
    if(diamondReward>0){const marker='diamondAppliedOps.gift_'+String(event._id);const credited:any=await User.findOneAndUpdate({_id:recipientId,accountType:{$ne:'guest'},[marker]:{$ne:true}},{$inc:{diamondBalance:diamondReward},$set:{[marker]:true}},{new:true}).select('diamondBalance').lean();if(credited)await DiamondTransaction.updateOne({userId:recipientId,idempotencyKey:'gift-'+String(event._id)},{$setOnInsert:{userId:recipientId,amount:diamondReward,balanceAfter:Number(credited.diamondBalance||0),type:'gift_earning',reason:'Gift received: '+quantity+' '+gift.name+' gift(s)',idempotencyKey:'gift-'+String(event._id),actorType:'system',actorId:'system',status:'completed'}},{upsert:true});}
    await GiftEvent.updateOne({_id:event._id},{$set:{settlementStatus:'settled',diamondReward}});
   }
+  event=await GiftEvent.findById(event._id).lean();
   return res.status(201).json({ok:true,gift:event});
  });
  router.get('/gifts/received',auth,async(req:AuthRequest,res)=>{
