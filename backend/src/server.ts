@@ -586,7 +586,7 @@ app.get('/api/profiles/:id',auth,guestPermission('profileViewing'),async(req:Aut
   let user:any=await User.findOne({$and:[publicUserFilter(),{_id:profileId,'profile.isComplete':true,isActive:true}]}).select('profile verification');
   if(!user&&req.accountType!=='guest'){
     const guest=await User.findOne({_id:profileId,accountType:'guest',isActive:true}).select('profile');
-    if(guest&&chatMessages.has(conversationKey(String(req.userId),profileId))){
+    if(guest&&await hasConversationMessages(String(req.userId),profileId)){
       const settings:any=await getGuestSettings();
       const activeSession=await Session.findOne({userId:profileId,expiresAt:{$gt:new Date()}}).select('_id');
       if(settings?.guestEnabled&&settings?.permissions?.chat===true&&activeSession)user=guest;
@@ -689,16 +689,19 @@ app.post('/api/chat/groups/:id/members',auth,guestPermission('chat'),async(req:A
 });
 
 // Private direct messages remain in-memory with their existing short retention; group messages are persisted in MongoDB.
-type ChatMessage = {
-  id: string;
-  from: string;
-  to: string;
-  text: string;
-  sentAt: number;
-  seenAt: number | null;
-};
-
-const chatMessages = new Map<string, ChatMessage[]>();
+const DirectMessageSchema=new Schema({
+  senderId:{type:Schema.Types.ObjectId,required:true,index:true},
+  recipientId:{type:Schema.Types.ObjectId,required:true,index:true},
+  text:{type:String,required:true,maxlength:2000},
+  seenAt:{type:Date,default:null},
+  expiresAt:{type:Date,default:null}
+},{timestamps:true,collection:'discoverchatmessages'});
+DirectMessageSchema.index({senderId:1,recipientId:1,createdAt:1});
+DirectMessageSchema.index({expiresAt:1},{expireAfterSeconds:0,sparse:true});
+const DirectMessage=mongoose.models.DiscoverDirectMessage||mongoose.model('DiscoverDirectMessage',DirectMessageSchema);
+type ChatMessage = {id:string;from:string;to:string;text:string;sentAt:number;seenAt:number|null};
+function toChatMessage(message:any):ChatMessage{return{id:String(message._id),from:String(message.senderId),to:String(message.recipientId),text:message.text,sentAt:new Date(message.createdAt).getTime(),seenAt:message.seenAt?new Date(message.seenAt).getTime():null};}
+async function hasConversationMessages(a:string,b:string){return !!(await DirectMessage.exists({$or:[{senderId:a,recipientId:b},{senderId:b,recipientId:a}]}));}
 const socketsByUser = new Map<string, Set<WebSocket>>();
 const socketUsers = new WeakMap<WebSocket, string>();
 const guestSocketUsers = new WeakSet<WebSocket>();
@@ -710,14 +713,10 @@ setAdminUserDeletionHook(userId=>{
     const ownedIds=owned.map((group:any)=>group._id);
     if(ownedIds.length)await GroupMessage.deleteMany({groupId:{$in:ownedIds}});
     await ChatGroup.deleteMany({ownerId:deletedId});
+    await DirectMessage.deleteMany({$or:[{senderId:deletedId},{recipientId:deletedId}]});
     await ChatGroup.updateMany({memberIds:deletedId},{$pull:{memberIds:deletedId}});
     await GroupMessage.deleteMany({senderId:deletedId});
   })().catch(error=>console.error('[GROUP CHAT ACCOUNT CLEANUP ERROR]',error));
-  for(const [key,messages] of chatMessages){
-    const remaining=messages.filter(message=>message.from!==userId&&message.to!==userId);
-    if(remaining.length)chatMessages.set(key,remaining);
-    else chatMessages.delete(key);
-  }
   const sockets=socketsByUser.get(userId);
   if(sockets){
     for(const ws of sockets)ws.close(4403,'Account deleted');
@@ -731,7 +730,7 @@ async function cleanupExpiredGuestAccounts(){
     await Session.deleteMany({userId:guest._id});
     await GuestUsage.deleteMany({userId:guest._id});
     await User.deleteOne({_id:guest._id,accountType:'guest',guestExpiresAt:{$lte:new Date()}});
-    for(const [key,messages] of chatMessages){const remaining=messages.filter(message=>message.from!==userId&&message.to!==userId);if(remaining.length)chatMessages.set(key,remaining);else chatMessages.delete(key);}
+    await DirectMessage.deleteMany({$or:[{senderId:guest._id},{recipientId:guest._id}]});
     const sockets=socketsByUser.get(userId);if(sockets){for(const ws of sockets)ws.close(4403,'Guest session expired');socketsByUser.delete(userId);}
     const avatar=String(guest.profile?.avatarUrl||'');
     const match=avatar.match(/^\/api\/uploads\/([a-f0-9]{32}\.(?:jpg|png|webp))$/i);
@@ -765,32 +764,14 @@ function sendUser(userId: string, data: unknown) {
   }
 }
 
-function cleanupExpiredMessages() {
-  const now = Date.now();
-  for (const [key, messages] of chatMessages) {
-    const remaining = messages.filter(m => m.seenAt === null || now < m.seenAt + MESSAGE_TTL_MS);
-    if (remaining.length) chatMessages.set(key, remaining);
-    else chatMessages.delete(key);
-  }
+async function cleanupExpiredMessages() {
+  await DirectMessage.deleteMany({expiresAt:{$ne:null,$lte:new Date()}});
 }
-
-setInterval(cleanupExpiredMessages, 60_000).unref();
-
-function totalChatMessages() {
-  let total = 0;
-  for (const messages of chatMessages.values()) total += messages.length;
-  return total;
-}
-
-function allMessagesFor(userId: string) {
-  cleanupExpiredMessages();
-  const result: ChatMessage[] = [];
-  for (const messages of chatMessages.values()) {
-    for (const message of messages) {
-      if (message.from === userId || message.to === userId) result.push(message);
-    }
-  }
-  return result.sort((a, b) => a.sentAt - b.sentAt);
+setInterval(()=>{void cleanupExpiredMessages().catch(error=>console.error('[DIRECT MESSAGE CLEANUP ERROR]',error));},60_000).unref();
+async function allMessagesFor(userId:string):Promise<ChatMessage[]>{
+  await cleanupExpiredMessages();
+  const messages=await DirectMessage.find({$or:[{senderId:userId},{recipientId:userId}]}).sort({createdAt:1,_id:1}).limit(MAX_MESSAGES_TOTAL).lean();
+  return messages.map(toChatMessage);
 }
 
 const httpServer = createServer(app);
