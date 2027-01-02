@@ -439,7 +439,7 @@ app.post('/api/payments/binance/orders',auth,async(req:AuthedRequest,res)=>{
  const settings:any=await getPaymentSettings();
  if(settings.binancePayEnabled!==true||!binancePayConfigured())return res.status(503).json({error:'Binance Pay recharge is not enabled'});
  const amount=Number(req.body.amountUsdt),idempotencyKey=String(req.body.idempotencyKey||'');
- if(!Number.isFinite(amount)||amount<Number(settings.binancePayMinimumUsdt)||amount>Number(settings.binancePayMaximumUsdt)||Math.round(amount*100)!==amount*100)return res.status(400).json({error:'USDT amount is outside the configured limits or has more than two decimals'});
+ if(!Number.isFinite(amount)||amount<Number(settings.binancePayMinimumUsdt)||amount>Number(settings.binancePayMaximumUsdt)||Math.abs(amount*100-Math.round(amount*100))>0.0000001)return res.status(400).json({error:'USDT amount is outside the configured limits or has more than two decimals'});
  if(!/^[a-f0-9-]{16,80}$/i.test(idempotencyKey))return res.status(400).json({error:'A valid idempotency key is required'});
  const coinsToCredit=Math.floor(amount*Number(settings.binancePayCoinsPerUsdt));
  if(!Number.isSafeInteger(coinsToCredit)||coinsToCredit<1||coinsToCredit>100000000)return res.status(400).json({error:'Configured USDT-to-Coin rate produces an invalid credit'});
@@ -453,7 +453,7 @@ app.post('/api/payments/binance/orders',auth,async(req:AuthedRequest,res)=>{
   if(webhookUrl){const parsed=new URL(webhookUrl);if(parsed.protocol!=='https:')throw new Error('BINANCE_PAY_WEBHOOK_URL must use HTTPS');payload.webhookUrl=webhookUrl;}
   const result=await binancePayPost('/binancepay/openapi/v3/order',payload),data=result.data||{};
   const checkoutUrl=String(data.checkoutUrl||'');
-  if(!checkoutUrl||new URL(checkoutUrl).protocol!=='https:'||!new URL(checkoutUrl).hostname.endsWith('binance.com'))throw new Error('Binance Pay returned an invalid checkout URL');
+  if(!checkoutUrl||new URL(checkoutUrl).protocol!=='https:'||!(new URL(checkoutUrl).hostname==='binance.com'||new URL(checkoutUrl).hostname.endsWith('.binance.com')))throw new Error('Binance Pay returned an invalid checkout URL');
   order.prepayId=String(data.prepayId||'');order.checkoutUrl=checkoutUrl;order.qrContent=String(data.qrContent||'');order.qrcodeLink=String(data.qrcodeLink||'');order.expiresAt=data.expireTime?new Date(Number(data.expireTime)):new Date(Date.now()+30*60*1000);order.status='pending';await order.save();
   return res.status(201).json({ok:true,order:{id:String(order._id),merchantTradeNo,amountUsdt:amount,coinsToCredit,status:order.status,checkoutUrl,qrContent:order.qrContent,qrcodeLink:order.qrcodeLink,expiresAt:order.expiresAt}});
  }catch(error){order.status='failed';await order.save();console.error('[BINANCE PAY ORDER ERROR]',error);return res.status(502).json({error:error instanceof Error?error.message:'Could not create Binance Pay order'});}
