@@ -3,13 +3,10 @@ import mongoose,{Schema,Types} from 'mongoose';
 
 type AuthRequest=Request&{userId?:Types.ObjectId;accountType?:string};
 type Middleware=(req:any,res:Response,next:NextFunction)=>unknown;
-const gifts=[
-  {id:'rose',name:'Rose',emoji:'🌹',coinCost:5},
-  {id:'heart',name:'Heart',emoji:'💖',coinCost:10},
-  {id:'coffee',name:'Coffee',emoji:'☕',coinCost:20},
-  {id:'crown',name:'Crown',emoji:'👑',coinCost:100},
-  {id:'diamond',name:'Diamond',emoji:'💎',coinCost:500}
-];
+const GiftCatalogSchema=new Schema({id:{type:String,required:true,unique:true},name:{type:String,required:true},emoji:{type:String,required:true},coinCost:{type:Number,required:true},active:{type:Boolean,default:true},sortOrder:{type:Number,default:0}},{timestamps:true,collection:'discovergiftcatalog'});
+const GiftCatalog=mongoose.models.DiscoverGiftCatalog||mongoose.model('DiscoverGiftCatalog',GiftCatalogSchema);
+const DEFAULT_GIFTS=[{id:'rose',name:'Rose',emoji:'🌹',coinCost:5},{id:'heart',name:'Heart',emoji:'💖',coinCost:10},{id:'coffee',name:'Coffee',emoji:'☕',coinCost:20},{id:'crown',name:'Crown',emoji:'👑',coinCost:100},{id:'diamond',name:'Diamond',emoji:'💎',coinCost:500}];
+async function getGifts(){if(await GiftCatalog.countDocuments()===0){try{await GiftCatalog.insertMany(DEFAULT_GIFTS.map((g,i)=>({...g,active:true,sortOrder:i})),{ordered:false});}catch{}}return GiftCatalog.find({active:true}).sort({sortOrder:1,name:1}).lean();}
 const FollowSchema=new Schema({followerId:{type:Schema.Types.ObjectId,required:true},followingId:{type:Schema.Types.ObjectId,required:true}},{timestamps:true,collection:'discoverfollows'});
 FollowSchema.index({followerId:1,followingId:1},{unique:true});
 FollowSchema.index({followingId:1,createdAt:-1});
@@ -142,7 +139,7 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   const report=await Report.create({reporterId:req.userId,targetUserId:target,reason,details});
   return res.status(201).json({ok:true,reportId:String(report._id),message:'Report submitted for Admin review'});
  });
- router.get('/gifts',auth,guestPermission('gifts'),(_req,res)=>res.json({gifts}));
+ router.get('/gifts',auth,guestPermission('gifts'),async(_req,res)=>{const items=await getGifts();return res.json({gifts:items.map((g:any)=>({id:g.id,name:g.name,emoji:g.emoji,coinCost:g.coinCost}))});});
  router.get('/wallet',auth,guestPermission('coins'),async(req:AuthRequest,res)=>{
   if(req.accountType==='guest'){
    const wallet:any=await GuestWallet.findOneAndUpdate({userId:req.userId},{$setOnInsert:{userId:req.userId,balance:0}},{new:true,upsert:true,setDefaultsOnInsert:true}).lean();
@@ -161,7 +158,7 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   if(!validId(recipientId)||recipientId===String(req.userId))return res.status(400).json({error:'Invalid gift recipient'});
   if(!Number.isInteger(quantity)||quantity<1||quantity>20)return res.status(400).json({error:'Quantity must be between 1 and 20'});
   if(!/^[a-f0-9-]{16,80}$/i.test(idempotencyKey))return res.status(400).json({error:'A valid idempotency key is required'});
-  const gift=gifts.find(item=>item.id===giftId);
+  const gift:any=await GiftCatalog.findOne({id:giftId,active:true}).lean();
   if(!gift)return res.status(404).json({error:'Gift not found'});
   const recipient:any=await User.findOne({_id:recipientId,accountType:{$ne:'guest'},isActive:{$ne:false}}).select('_id');
   if(!recipient)return res.status(404).json({error:'Recipient not found'});
