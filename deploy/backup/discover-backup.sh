@@ -30,7 +30,9 @@ cleanup() {
 trap cleanup EXIT
 
 mongodump --uri="$MONGODB_URI" --archive="$DB_TMP" --gzip
+gzip -t "$DB_TMP"
 mv "$DB_TMP" "$DB_FINAL"
+sha256sum "$DB_FINAL" > "$DB_FINAL.sha256"
 
 existing_dirs=()
 if [[ -d "$UPLOAD_DIR" ]]; then
@@ -46,11 +48,13 @@ if (( ${#existing_dirs[@]} > 0 )); then
     tar_args+=(-C "$(dirname "$dir")" "$(basename "$dir")")
   done
   tar -czf "$FILES_TMP" "${tar_args[@]}"
+  tar -tzf "$FILES_TMP" >/dev/null
   mv "$FILES_TMP" "$FILES_FINAL"
+  sha256sum "$FILES_FINAL" > "$FILES_FINAL.sha256"
   FILES_TMP=""
 fi
 
-find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'discover-db-*.archive.gz' -o -name 'discover-files-*.tar.gz' \) -mtime "+$RETENTION_DAYS" -delete
+find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'discover-db-*.archive.gz' -o -name 'discover-files-*.tar.gz' -o -name 'discover-db-*.archive.gz.sha256' -o -name 'discover-files-*.tar.gz.sha256' \) -mtime "+$RETENTION_DAYS" -delete
 printf 'Discover backup completed: %s\n' "$(basename "$DB_FINAL")"
 if [[ -f "$FILES_FINAL" ]]; then
   printf 'Private files backup completed: %s\n' "$(basename "$FILES_FINAL")"
