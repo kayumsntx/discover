@@ -69,6 +69,10 @@ export async function getGuestSettings(){
   ).lean();
 }
 
+
+const RewardSettingsSchema=new Schema({key:{type:String,default:'global',unique:true},dailyBaseCoins:{type:Number,default:10,min:0,max:100000},weeklyStreakBonusCoins:{type:Number,default:20,min:0,max:100000},referralSignupBonusCoins:{type:Number,default:5,min:0,max:100000},otpVerificationBonusCoins:{type:Number,default:20,min:0,max:100000}},{timestamps:true,collection:'discoverrewardsettings'});
+const RewardSettings=mongoose.models.DiscoverRewardSettings||mongoose.model('DiscoverRewardSettings',RewardSettingsSchema);
+export async function getRewardSettings(){return RewardSettings.findOneAndUpdate({key:'global'},{$setOnInsert:{key:'global'}},{new:true,upsert:true,setDefaultsOnInsert:true}).lean();}
 const GUEST_PERMISSION_KEYS=[
   'discover','randoms','profileViewing','search','follow','chat',
   'audioCalls','videoCalls','liveViewing','liveHosting','gifts',
@@ -84,7 +88,7 @@ const GUEST_LIMITS={
 
 const STAFF_PERMISSIONS=[
   'overview:view','users:view','users:ban','users:unban',
-  'users:delete','coins:adjust','verification:view','verification:review','reports:view','reports:review','gifts:view','gifts:manage'
+  'users:delete','coins:adjust','verification:view','verification:review','reports:view','reports:review','gifts:view','gifts:manage','rewards:view','rewards:manage'
 ];
 async function makeStaffPassword(password:string){
   const salt=randomBytes(16).toString('hex');
@@ -256,6 +260,9 @@ router.get('/users',access('users:view'),async(req,res)=>{
   res.json({users:users.map((u:any)=>({id:String(u._id),email:u.email||'',phone:u.phone||'',displayName:u.profile?.displayName||'',avatarUrl:u.profile?.avatarUrl||'',isActive:u.isActive!==false,coinBalance:Number(u.coinBalance||0),createdAt:u.createdAt||null})),total,page,pages:Math.max(1,Math.ceil(total/25))});
 });
 
+
+router.get('/rewards',access('rewards:view'),async(_req,res)=>{const settings:any=await getRewardSettings();return res.json({settings:{dailyBaseCoins:settings.dailyBaseCoins,weeklyStreakBonusCoins:settings.weeklyStreakBonusCoins,referralSignupBonusCoins:settings.referralSignupBonusCoins,otpVerificationBonusCoins:settings.otpVerificationBonusCoins}});});
+router.put('/rewards',access('rewards:manage'),async(req,res)=>{const fields=['dailyBaseCoins','weeklyStreakBonusCoins','referralSignupBonusCoins','otpVerificationBonusCoins'];const settings:any={};for(const field of fields){const value=Number(req.body[field]);if(!Number.isInteger(value)||value<0||value>100000)return res.status(400).json({error:field+' must be a whole number from 0 to 100,000'});settings[field]=value;}await RewardSettings.findOneAndUpdate({key:'global'},{$set:settings,$setOnInsert:{key:'global'}},{new:true,upsert:true,setDefaultsOnInsert:true});return res.json({ok:true,settings});});
 router.get('/gifts',access('gifts:view'),async(_req,res)=>{await ensureGiftCatalog();const gifts=await GiftCatalog.find({}).sort({sortOrder:1,name:1}).lean();return res.json({gifts:gifts.map((g:any)=>({id:g.id,name:g.name,emoji:g.emoji,coinCost:g.coinCost,active:g.active!==false,sortOrder:g.sortOrder||0}))});});
 router.put('/gifts',access('gifts:manage'),async(req,res)=>{
  const items=Array.isArray(req.body.gifts)?req.body.gifts:[];
