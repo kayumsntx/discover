@@ -230,7 +230,16 @@ async function canViewProfile(viewerId:any,target:any){
 }
 function publicUserId(user:any){return 'DC'+String(user._id).replace(/[^a-f0-9]/gi,'').toUpperCase();}
 function publicProfile(user:any){return {id:String(user._id),userId:publicUserId(user),displayName:user.profile.displayName,avatarUrl:user.profile.avatarUrl,accountKind:user.accountKind||'human',gender:user.profile.gender||'other',country:user.profile.country,language:user.profile.language,bio:user.profile.bio,audioCallRate:Number(user.profile.audioCallRate??10),videoCallRate:Number(user.profile.videoCallRate??25),level:user.profile.level,referralCode:user.referralCode||'',referralCount:Number(user.referralCount||0),verified:user.verification?.status==='verified',verificationStatus:user.verification?.status||'unverified',isOnline:false,isLive:false};}
-app.get('/api/health',(_req,res)=>res.json({status:'ok',service:'discover-api',database:mongoose.connection.readyState===1?'connected':'not-connected'}));
+const databaseState=()=>({0:'disconnected',1:'connected',2:'connecting',3:'disconnecting'}[mongoose.connection.readyState]||'unknown');
+app.get('/api/health/live',(_req,res)=>res.json({status:'alive',service:'discover-api'}));
+app.get('/api/health/ready',(_req,res)=>{
+ const ready=mongoose.connection.readyState===1;
+ return res.status(ready?200:503).json({status:ready?'ready':'not-ready',service:'discover-api',database:databaseState(),uptimeSeconds:Math.floor(process.uptime())});
+});
+app.get('/api/health',(_req,res)=>{
+ const ready=mongoose.connection.readyState===1;
+ return res.status(ready?200:503).json({status:ready?'ok':'degraded',service:'discover-api',database:databaseState(),uptimeSeconds:Math.floor(process.uptime())});
+});
 app.get('/api/platform/config',async(_req,res)=>{const settings:any=await getPlatformSettings();return res.json({config:{discoverEnabled:settings.discoverEnabled,randomsEnabled:settings.randomsEnabled,chatEnabled:settings.chatEnabled,walletEnabled:settings.walletEnabled,liveEnabled:settings.liveEnabled,supportEnabled:settings.supportEnabled,maintenanceMode:settings.maintenanceMode,maintenanceMessage:settings.maintenanceMessage}});});
 app.post('/api/auth/guest',async(req,res)=>{try{const settings:any=await getGuestSettings();if(!settings?.guestEnabled)return res.status(403).json({error:'Guest access is currently disabled'});if(!consumeGuestCreation(req,Number(settings.maxRequestsPerMinute)||0))return res.status(429).json({error:'Guest creation rate limit reached. Try again shortly.'});const durationMinutes=Math.max(5,Math.min(10080,Number(settings.sessionDurationMinutes)||60));const guestName='Guest-'+randomBytes(3).toString('hex').toUpperCase();const user=await User.create({accountType:'guest',isActive:true,guestExpiresAt:new Date(Date.now()+durationMinutes*60*1000),coinBalance:0,profile:{displayName:guestName,isComplete:false}});const durationMs=durationMinutes*60*1000;const token=await issueSession(user._id,durationMs);const expiresAt=new Date(Date.now()+durationMs);return res.status(201).json({token,user:publicProfile(user),accountType:'guest',guest:{permissions:settings.permissions||{},upgradeEnabled:settings.upgradeEnabled===true,expiresAt}});}catch(error){console.error('[GUEST CREATE ERROR]',error);return res.status(500).json({error:'Could not create guest session'});}});
 app.post('/api/auth/guest/upgrade',auth,async(req:AuthedRequest,res)=>{
@@ -1233,4 +1242,27 @@ async function start(){
     process.exit(1);
   }
 }
+mongoose.connection.on('error',error=>console.error('[MONGODB CONNECTION ERROR]',error));
+mongoose.connection.on('disconnected',()=>console.error('[MONGODB DISCONNECTED]'));
+let shutdownPromise:Promise<void>|null=null;
+async function shutdown(signal:string){
+ if(shutdownPromise)return shutdownPromise;
+ shutdownPromise=(async()=>{
+  console.log('[SHUTDOWN]',signal);
+  const forceTimer=setTimeout(()=>{console.error('[SHUTDOWN TIMEOUT]');process.exit(1);},15000);forceTimer.unref();
+  chatWss.clients.forEach(client=>{try{client.close(1001,'Server shutting down');}catch{}});
+  await new Promise<void>(resolve=>{if(!httpServer.listening){resolve();return;}httpServer.close(()=>resolve());});
+  await new Promise<void>(resolve=>{try{chatWss.close(()=>resolve());}catch{resolve();}});
+  await mongoose.disconnect();
+  clearTimeout(forceTimer);
+  console.log('[SHUTDOWN COMPLETE]');
+ })();
+ return shutdownPromise;
+}
+for(const signal of ['SIGTERM','SIGINT'] as const){
+ process.on(signal,()=>{void shutdown(signal).then(()=>process.exit(0)).catch(error=>{console.error('[SHUTDOWN ERROR]',error);process.exit(1);});});
+}
+process.on('unhandledRejection',reason=>console.error('[UNHANDLED REJECTION]',reason));
+process.on('uncaughtException',error=>{console.error('[UNCAUGHT EXCEPTION]',error);void shutdown('uncaughtException').finally(()=>process.exit(1));});
+httpServer.on('error',error=>console.error('[HTTP SERVER ERROR]',error));
 start();
