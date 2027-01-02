@@ -1,6 +1,6 @@
 import {Router,Request,Response,NextFunction} from 'express';
 import mongoose,{Schema,Types} from 'mongoose';
-import {getGiftSettings} from './admin.js';
+import {getGiftSettings,getPlatformSettings} from './admin.js';
 
 type AuthRequest=Request&{userId?:Types.ObjectId;accountType?:string};
 type Middleware=(req:any,res:Response,next:NextFunction)=>unknown;
@@ -61,6 +61,28 @@ export async function recordProfileVisit(viewerId:string,profileId:string){
 
 const User=mongoose.models.User||mongoose.model('User',new Schema({accountType:String,profile:Schema.Types.Mixed,coinBalance:{type:Number,default:0}},{strict:false}));
 const CoinTransaction=mongoose.models.DiscoverCoinTransaction||mongoose.model('DiscoverCoinTransaction',new Schema({userId:Schema.Types.ObjectId,amount:Number,balanceAfter:Number,type:String,reason:String,source:String,actorType:String,actorId:String,idempotencyKey:String,status:String},{strict:false}));
+
+const LiveRoomSchema=new Schema({
+ hostId:{type:Schema.Types.ObjectId,required:true,index:true},title:{type:String,required:true,maxlength:80},
+ category:{type:String,default:'General',maxlength:40},status:{type:String,enum:['live','ended','terminated'],default:'live',index:true},
+ startedAt:{type:Date,default:Date.now},endedAt:{type:Date,default:null},endedBy:{type:String,default:''},
+ mediaProvider:{type:String,default:'not_configured'},mediaRoomId:{type:String,default:''}
+},{timestamps:true,collection:'discoverliverooms'});
+LiveRoomSchema.index({hostId:1,status:1});
+const LiveRoom=mongoose.models.DiscoverLiveRoom||mongoose.model('DiscoverLiveRoom',LiveRoomSchema);
+const LiveParticipantSchema=new Schema({
+ roomId:{type:Schema.Types.ObjectId,required:true,index:true},userId:{type:Schema.Types.ObjectId,required:true,index:true},
+ joinedAt:{type:Date,default:Date.now},lastSeenAt:{type:Date,default:Date.now},leftAt:{type:Date,default:null},status:{type:String,enum:['joined','left'],default:'joined'}
+},{timestamps:true,collection:'discoverliveparticipants'});
+LiveParticipantSchema.index({roomId:1,userId:1},{unique:true});
+const LiveParticipant=mongoose.models.DiscoverLiveParticipant||mongoose.model('DiscoverLiveParticipant',LiveParticipantSchema);
+const LiveReportSchema=new Schema({
+ roomId:{type:Schema.Types.ObjectId,required:true,index:true},reporterId:{type:Schema.Types.ObjectId,required:true,index:true},
+ hostId:{type:Schema.Types.ObjectId,required:true,index:true},reason:{type:String,required:true,maxlength:500},
+ status:{type:String,enum:['pending','reviewed','dismissed'],default:'pending',index:true},reviewNote:{type:String,default:''},reviewedBy:{type:String,default:''},reviewedAt:{type:Date,default:null}
+},{timestamps:true,collection:'discoverlivereports'});
+const LiveReport=mongoose.models.DiscoverLiveReport||mongoose.model('DiscoverLiveReport',LiveReportSchema);
+
 function validId(value:string){return Types.ObjectId.isValid(value);}
 export default function createFeatureRouter(auth:Middleware,guestPermission:(key:string)=>Middleware){
  const router=Router();
@@ -229,5 +251,74 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
  router.get('/ads',auth,async(req:AuthRequest,res)=>{const placement=String(req.query.placement||'discover');if(!['discover','sidebar','wallet'].includes(placement))return res.status(400).json({error:'Invalid ad placement'});const now=new Date();const ads=await AdCampaign.find({active:true,placement,$and:[{$or:[{startsAt:null},{startsAt:{$lte:now}}]},{$or:[{endsAt:null},{endsAt:{$gt:now}}]}]}).sort({priority:-1}).limit(10).lean();return res.json({ads:ads.map((a:any)=>({id:String(a._id),title:a.title,body:a.body||'',imageUrl:a.imageUrl||'',targetUrl:a.targetUrl}))});});
  router.post('/ads/:id/impression',auth,async(req:AuthRequest,res)=>{const result=await AdCampaign.updateOne({_id:req.params.id,active:true},{$inc:{impressions:1}});return res.json({ok:result.modifiedCount===1});});
  router.post('/ads/:id/click',auth,async(req:AuthRequest,res)=>{const ad:any=await AdCampaign.findOneAndUpdate({_id:req.params.id,active:true},{$inc:{clicks:1}},{new:true}).select('targetUrl').lean();if(!ad)return res.status(404).json({error:'Ad not found'});return res.json({targetUrl:ad.targetUrl});});
+
+ router.get('/live/rooms',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
+  const platform:any=await getPlatformSettings();
+  if(platform.maintenanceMode||platform.liveEnabled!==true)return res.status(503).json({error:'Live streaming is currently disabled'});
+  const rooms:any[]=await LiveRoom.find({status:'live'}).sort({startedAt:-1}).limit(100).lean();
+  const ids=rooms.map(room=>room._id);
+  const counts=ids.length?await LiveParticipant.aggregate([{$match:{roomId:{$in:ids},status:'joined'}},{$group:{_id:'$roomId',count:{$sum:1}}}]):[];
+  const countMap=new Map(counts.map((row:any)=>[String(row._id),Number(row.count)]));
+  const hosts:any[]=rooms.length?await User.find({_id:{$in:rooms.map(room=>room.hostId)}}).select('profile.displayName profile.avatarUrl profile.gender profile.country profile.isLive').lean():[];
+  const hostMap=new Map(hosts.map((host:any)=>[String(host._id),host]));
+  return res.json({rooms:rooms.map(room=>{const host:any=hostMap.get(String(room.hostId));return{id:String(room._id),hostId:String(room.hostId),hostName:host?.profile?.displayName||'Discover host',hostAvatar:host?.profile?.avatarUrl||'',title:room.title,category:room.category,viewerCount:countMap.get(String(room._id))||0,startedAt:room.startedAt,mediaAvailable:false};})});
+ });
+ router.post('/live/rooms',auth,guestPermission('liveHosting'),async(req:AuthRequest,res)=>{
+  const platform:any=await getPlatformSettings();
+  if(platform.maintenanceMode||platform.liveEnabled!==true)return res.status(503).json({error:'Live streaming is currently disabled'});
+  const title=String(req.body.title||'').trim(),category=String(req.body.category||'General').trim()||'General';
+  if(!title||title.length>80||category.length>40)return res.status(400).json({error:'A title up to 80 characters and category up to 40 characters are required'});
+  const existing=await LiveRoom.exists({hostId:req.userId,status:'live'});
+  if(existing)return res.status(409).json({error:'You already have an active live room'});
+  const host:any=await User.findById(req.userId).select('_id profile.displayName profile.avatarUrl');
+  if(!host)return res.status(404).json({error:'Host account not found'});
+  const room=await LiveRoom.create({hostId:req.userId,title,category,status:'live',mediaProvider:'not_configured'});
+  await User.updateOne({_id:req.userId},{$set:{'profile.isLive':true}});
+  return res.status(201).json({room:{id:String(room._id),hostId:String(req.userId),hostName:host.profile?.displayName||'Host',title:room.title,category:room.category,viewerCount:0,startedAt:room.startedAt,mediaAvailable:false},notice:'Room created. Live media provider is not configured, so video/audio broadcast is unavailable.'});
+ });
+ router.post('/live/rooms/:id/join',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
+  const roomId=String(req.params.id||'');
+  if(!validId(roomId))return res.status(400).json({error:'Invalid live room'});
+  const platform:any=await getPlatformSettings();
+  if(platform.maintenanceMode||platform.liveEnabled!==true)return res.status(503).json({error:'Live streaming is currently disabled'});
+  const room:any=await LiveRoom.findOne({_id:roomId,status:'live'}).lean();
+  if(!room)return res.status(404).json({error:'Live room not found'});
+  if(String(room.hostId)===String(req.userId))return res.status(400).json({error:'Host cannot join their own room as a viewer'});
+  const blocked=await Block.exists({$or:[{blockerId:req.userId,blockedId:room.hostId},{blockerId:room.hostId,blockedId:req.userId}]});
+  if(blocked)return res.status(403).json({error:'You cannot join this room because one account has blocked the other'});
+  await LiveParticipant.findOneAndUpdate({roomId:room._id,userId:req.userId},{$set:{status:'joined',joinedAt:new Date(),lastSeenAt:new Date(),leftAt:null}},{upsert:true,new:true,setDefaultsOnInsert:true});
+  const viewerCount=await LiveParticipant.countDocuments({roomId:room._id,status:'joined'});
+  return res.json({ok:true,room:{id:String(room._id),hostId:String(room.hostId),title:room.title,category:room.category,viewerCount,mediaAvailable:false},notice:'Viewer presence is active; media playback is unavailable until a streaming provider is configured.'});
+ });
+ router.post('/live/rooms/:id/heartbeat',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
+  const roomId=String(req.params.id||'');if(!validId(roomId))return res.status(400).json({error:'Invalid live room'});
+  const room=await LiveRoom.exists({_id:roomId,status:'live'});if(!room)return res.status(404).json({error:'Live room not found'});
+  const result=await LiveParticipant.updateOne({roomId,userId:req.userId,status:'joined'},{$set:{lastSeenAt:new Date()}});
+  if(!result.matchedCount)return res.status(409).json({error:'Join the room before sending heartbeat'});
+  return res.json({ok:true});
+ });
+ router.post('/live/rooms/:id/leave',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
+  const roomId=String(req.params.id||'');if(!validId(roomId))return res.status(400).json({error:'Invalid live room'});
+  await LiveParticipant.updateOne({roomId,userId:req.userId,status:'joined'},{$set:{status:'left',leftAt:new Date()}});
+  return res.json({ok:true});
+ });
+ router.post('/live/rooms/:id/end',auth,guestPermission('liveHosting'),async(req:AuthRequest,res)=>{
+  const roomId=String(req.params.id||'');if(!validId(roomId))return res.status(400).json({error:'Invalid live room'});
+  const room:any=await LiveRoom.findOneAndUpdate({_id:roomId,hostId:req.userId,status:'live'},{$set:{status:'ended',endedAt:new Date(),endedBy:String(req.userId)}},{new:true});
+  if(!room)return res.status(404).json({error:'Active room not found or you are not the host'});
+  await Promise.all([User.updateOne({_id:req.userId},{$set:{'profile.isLive':false}}),LiveParticipant.updateMany({roomId:room._id,status:'joined'},{$set:{status:'left',leftAt:new Date()}})]);
+  return res.json({ok:true,roomId:String(room._id)});
+ });
+ router.post('/live/rooms/:id/report',auth,guestPermission('liveViewing'),async(req:AuthRequest,res)=>{
+  const roomId=String(req.params.id||''),reason=String(req.body.reason||'').trim();
+  if(!validId(roomId)||reason.length<5||reason.length>500)return res.status(400).json({error:'Choose a valid room and provide a 5–500 character report reason'});
+  const room:any=await LiveRoom.findOne({_id:roomId,status:'live'}).select('_id hostId');
+  if(!room)return res.status(404).json({error:'Live room not found'});
+  if(String(room.hostId)===String(req.userId))return res.status(400).json({error:'You cannot report your own room'});
+  const duplicate=await LiveReport.exists({roomId:room._id,reporterId:req.userId,status:'pending'});
+  if(duplicate)return res.status(409).json({error:'You already reported this room'});
+  const report=await LiveReport.create({roomId:room._id,reporterId:req.userId,hostId:room.hostId,reason});
+  return res.status(201).json({ok:true,reportId:String(report._id)});
+ });
  return router;
 }
