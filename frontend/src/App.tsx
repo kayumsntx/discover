@@ -62,6 +62,7 @@ export default function App(){
  const [name,setName]=useState(''),[birthday,setBirthday]=useState(''),[phone,setPhone]=useState(''),[referralCode,setReferralCode]=useState(()=>new URLSearchParams(location.search).get('ref')||''),[country,setCountry]=useState(''),[language,setLanguage]=useState('English'),[bio,setBio]=useState(''),[gender,setGender]=useState('other'),[avatarFile,setAvatarFile]=useState<File|null>(null),[avatarPreview,setAvatarPreview]=useState(''),[selected,setSelected]=useState<Profile|null>(null),[chat,setChat]=useState<Profile|null>(null),[live,setLive]=useState<Profile|null>(null);
  const [chatMessages,setChatMessages]=useState<ChatMessage[]>([]);
  const [chatGroups,setChatGroups]=useState<ChatGroup[]>([]),[activeGroup,setActiveGroup]=useState<ChatGroup|null>(null),[groupMessages,setGroupMessages]=useState<GroupChatMessage[]>([]),[groupName,setGroupName]=useState(''),[groupMemberIds,setGroupMemberIds]=useState(''),[groupDraft,setGroupDraft]=useState(''),[groupBusy,setGroupBusy]=useState(false),[groupNotice,setGroupNotice]=useState('');
+ const activeGroupIdRef=useRef('');
  const [liveRooms,setLiveRooms]=useState<LiveRoom[]>([]),[liveRoom,setLiveRoom]=useState<LiveRoom|null>(null),[liveRoomTitle,setLiveRoomTitle]=useState(''),[liveRoomCategory,setLiveRoomCategory]=useState('General'),[liveBusy,setLiveBusy]=useState(false),[liveNotice,setLiveNotice]=useState('');
  const [liveMediaStatus,setLiveMediaStatus]=useState('Media is not connected.'),liveLocalVideoRef=useRef<HTMLVideoElement|null>(null),liveRemoteContainerRef=useRef<HTMLDivElement|null>(null),liveKitRoomRef=useRef<any>(null);
  const [chatDraft,setChatDraft]=useState('');
@@ -246,6 +247,7 @@ export default function App(){
   setAvatarPreview(url);
   return ()=>URL.revokeObjectURL(url);
  },[avatarFile]);
+ useEffect(()=>{activeGroupIdRef.current=activeGroup?.id||'';},[activeGroup]);
  useEffect(()=>{
   if(!token||(accountType==='guest'&&guestPermissions.chat!==true))return;
   const scheme=location.protocol==='https:'?'wss':'ws';
@@ -276,13 +278,13 @@ export default function App(){
        .sort((a,b)=>a.sentAt-b.sentAt);
      });
     }else if(data.type==='group:history'){
-     setGroupMessages(Array.isArray(data.messages)?data.messages:[]);
+     if(data.groupId===activeGroupIdRef.current)setGroupMessages(Array.isArray(data.messages)?data.messages:[]);
     }else if(data.type==='group:message'&&data.message){
-     setGroupMessages(old=>old.some(m=>m.id===data.message.id)?old:[...old,data.message].sort((x,y)=>new Date(x.createdAt).getTime()-new Date(y.createdAt).getTime()));
+     if(data.message.groupId===activeGroupIdRef.current)setGroupMessages(old=>old.some(m=>m.id===data.message.id)?old:[...old,data.message].sort((x,y)=>new Date(x.createdAt).getTime()-new Date(y.createdAt).getTime()));
      setChatGroups(old=>old.map(g=>g.id===data.message.groupId?{...g,lastMessage:{text:data.message.text,senderId:data.message.senderId,createdAt:data.message.createdAt},lastMessageAt:data.message.createdAt}:g).sort((x,y)=>new Date(y.lastMessageAt).getTime()-new Date(x.lastMessageAt).getTime()));
     }else if(data.type==='group:updated'&&data.group){
      setChatGroups(old=>[data.group,...old.filter(g=>g.id!==data.group.id)]);
-     if(activeGroup?.id===data.group.id)setActiveGroup(data.group);
+     if(activeGroupIdRef.current===data.group.id)setActiveGroup(data.group);
     }else if(data.type==='seen'){
      setChatMessages(old=>old.map(m=>
       m.id===data.messageId?{...m,seenAt:data.seenAt}:m
