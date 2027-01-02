@@ -68,7 +68,7 @@ const DiscoverReport=mongoose.models.DiscoverReport||mongoose.model('DiscoverRep
 const AdminLiveRoom=mongoose.models.DiscoverLiveRoom||mongoose.model('DiscoverLiveRoom',new Schema({}, {strict:false,collection:'discoverliverooms'}));
 const AdminLiveParticipant=mongoose.models.DiscoverLiveParticipant||mongoose.model('DiscoverLiveParticipant',new Schema({}, {strict:false,collection:'discoverliveparticipants'}));
 const AdminLiveReport=mongoose.models.DiscoverLiveReport||mongoose.model('DiscoverLiveReport',new Schema({}, {strict:false,collection:'discoverlivereports'}));
-const AdminLiveEvent=mongoose.models.DiscoverLiveEvent||mongoose.model('DiscoverLiveEvent',new Schema({}, {strict:false,collection:'discoverliveevents'}));
+const AdminLiveEvent=mongoose.models.DiscoverAdminLiveEvent||mongoose.model('DiscoverAdminLiveEvent',new Schema({}, {strict:false,collection:'discoverliveevents'}));
 
 
 
