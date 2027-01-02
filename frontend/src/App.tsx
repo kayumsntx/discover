@@ -137,6 +137,24 @@ export default function App(){
  useEffect(()=>{if(!token||page!=='Me'||accountType==='guest')return;setProfileVisitsBusy(true);fetch(API+'/features/profile-visits',{headers:{Authorization:'Bearer '+token}}).then(async r=>{const d=await r.json();if(r.ok)setProfileVisits(Array.isArray(d.visits)?d.visits:[]);}).catch(()=>undefined).finally(()=>setProfileVisitsBusy(false));},[token,page,accountType]);
  useEffect(()=>{if(!token||page!=='Me'||accountType==='guest')return;setReceivedGiftsBusy(true);fetch(API+'/features/gifts/received',{headers:{Authorization:'Bearer '+token}}).then(async r=>{const d=await r.json();if(r.ok)setReceivedGifts(Array.isArray(d.gifts)?d.gifts:[]);}).catch(()=>undefined).finally(()=>setReceivedGiftsBusy(false));},[token,page,accountType]);
  useEffect(()=>{if(!token||page!=='Me'||accountType==='guest')return;fetch(API+'/features/notifications',{headers:{Authorization:'Bearer '+token}}).then(async r=>{const d=await r.json();if(r.ok){setNotificationItems(Array.isArray(d.notifications)?d.notifications:[]);setNotificationUnread(Number(d.unread||0));}}).catch(()=>undefined);},[token,page,accountType]);
+ useEffect(()=>{
+  if(!token||accountType==='guest')return;
+  let active=true,busy=false;
+  const refresh=async()=>{
+   if(busy)return;busy=true;
+   try{
+    const r=await fetch(API+'/features/notifications',{headers:{Authorization:'Bearer '+token}});
+    const d=await r.json();
+    if(active&&r.ok){
+     setNotificationUnread(Number(d.unread||0));
+     if(page==='Me')setNotificationItems(Array.isArray(d.notifications)?d.notifications:[]);
+    }
+   }catch{}finally{busy=false;}
+  };
+  const timer=window.setInterval(()=>{void refresh();},15000);
+  return()=>{active=false;window.clearInterval(timer);};
+ },[token,accountType,page]);
+
  useEffect(()=>{if(!token||accountType==='guest')return;fetch(API+'/otp/status',{headers:{Authorization:'Bearer '+token}}).then(async r=>{const d=await r.json();if(r.ok){setOtpEmail(d.email||'');setOtpPhone(d.phone||'');setOtpEmailVerified(d.emailVerified===true);setOtpPhoneVerified(d.phoneVerified===true);setOtpRewardClaimed(d.firstRewardClaimed===true);}}).catch(()=>undefined);},[token,accountType]);
  useEffect(()=>{if(!token||accountType==='guest')return;fetch(API+'/verification/status',{headers:{Authorization:'Bearer '+token}}).then(async r=>{const d=await r.json();if(r.ok){setVerificationStatus(d.verification?.status||'unverified');setVerificationNote(d.verification?.reviewNote||'');}}).catch(()=>undefined);},[token,accountType]);
  useEffect(()=>{
