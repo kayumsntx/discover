@@ -22,6 +22,9 @@ const GiftEvent=mongoose.models.DiscoverGiftEvent||mongoose.model('DiscoverGiftE
 const GuestCoinTransactionSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},amount:{type:Number,required:true},balanceAfter:{type:Number,required:true},type:{type:String,enum:['gift_sent','admin_credit','admin_debit'],required:true},referenceId:{type:String,default:''},description:{type:String,required:true,maxlength:300},idempotencyKey:{type:String,required:true}},{timestamps:true,collection:'discoverguestcointransactions'});
 GuestCoinTransactionSchema.index({userId:1,idempotencyKey:1},{unique:true});
 const GuestCoinTransaction=mongoose.models.DiscoverGuestCoinTransaction||mongoose.model('DiscoverGuestCoinTransaction',GuestCoinTransactionSchema);
+const NotificationSchema=new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},actorId:{type:Schema.Types.ObjectId,required:true},type:{type:String,enum:['new_follower'],required:true},message:{type:String,required:true,maxlength:200},readAt:{type:Date,default:null}},{timestamps:true,collection:'discovernotifications'});
+NotificationSchema.index({userId:1,createdAt:-1});
+const Notification=mongoose.models.DiscoverNotification||mongoose.model('DiscoverNotification',NotificationSchema);
 const User=mongoose.models.User||mongoose.model('User',new Schema({accountType:String,profile:Schema.Types.Mixed,coinBalance:{type:Number,default:0}},{strict:false}));
 const CoinTransaction=mongoose.models.DiscoverCoinTransaction||mongoose.model('DiscoverCoinTransaction',new Schema({userId:Schema.Types.ObjectId,amount:Number,balanceAfter:Number,type:String,reason:String,source:String,actorType:String,actorId:String,idempotencyKey:String,status:String},{strict:false}));
 function validId(value:string){return Types.ObjectId.isValid(value);}
@@ -45,6 +48,8 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   try{await Follow.create({followerId:req.userId,followingId:target});}
   catch(error:any){if(error?.code!==11000)throw error;}
   const followers=await Follow.countDocuments({followingId:target});
+  const actor:any=await User.findById(req.userId).select('profile.displayName').lean();
+  await Notification.create({userId:target,actorId:req.userId,type:'new_follower',message:(actor?.profile?.displayName||'Someone')+' started following you'});
   return res.status(201).json({ok:true,following:true,followers});
  });
  router.delete('/follows/:userId',auth,guestPermission('follow'),async(req:AuthRequest,res)=>{
@@ -61,6 +66,20 @@ export default function createFeatureRouter(auth:Middleware,guestPermission:(key
   const ids=rows.map((row:any)=>kind==='followers'?row.followerId:row.followingId);
   const users=await User.find({_id:{$in:ids},accountType:{$ne:'guest'}}).select('profile').lean();
   return res.json({users:users.map((u:any)=>({id:String(u._id),displayName:u.profile?.displayName||'',avatarUrl:u.profile?.avatarUrl||''}))});
+ });
+ router.get('/notifications',auth,async(req:AuthRequest,res)=>{
+  const rows=await Notification.find({userId:req.userId}).sort({createdAt:-1}).limit(50).lean();
+  const actorIds=[...new Set(rows.map((row:any)=>String(row.actorId)))];
+  const actors=await User.find({_id:{$in:actorIds}}).select('profile.displayName profile.avatarUrl').lean();
+  const byId=new Map(actors.map((u:any)=>[String(u._id),u]));
+  return res.json({notifications:rows.map((row:any)=>{const actor:any=byId.get(String(row.actorId));return{id:String(row._id),type:row.type,message:row.message,actorId:String(row.actorId),actorName:actor?.profile?.displayName||'Discover user',avatarUrl:actor?.profile?.avatarUrl||'',read:!!row.readAt,createdAt:row.createdAt||null};}),unread:rows.filter((row:any)=>!row.readAt).length});
+ });
+ router.patch('/notifications/read',auth,async(req:AuthRequest,res)=>{
+  const ids=Array.isArray(req.body.ids)?req.body.ids.filter((id:any)=>validId(String(id))).map(String):[];
+  const filter:any={userId:req.userId,readAt:null};
+  if(ids.length)filter._id={$in:ids};
+  const result=await Notification.updateMany(filter,{$set:{readAt:new Date()}});
+  return res.json({ok:true,updated:result.modifiedCount||0});
  });
  router.get('/gifts',auth,guestPermission('gifts'),(_req,res)=>res.json({gifts}));
  router.get('/wallet',auth,guestPermission('coins'),async(req:AuthRequest,res)=>{
