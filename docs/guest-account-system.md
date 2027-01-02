@@ -37,7 +37,7 @@ All Guest permissions default to disabled. Settings are checked by the backend, 
 - `GET /api/wallet`: Guest access is denied so a Guest cannot read or spend a normal user's coin balance.
 - `GET /api/features/follows/:userId/status`, `POST /api/features/follows/:userId`, `DELETE /api/features/follows/:userId` and `GET /api/features/follows?type=followers|following`: follow relationships; Guests need the Follow permission and can follow normal accounts only. A newly created follow sends one in-app notification to the followed account; duplicate follow requests do not create duplicate notifications.
 - Admin Reward Management: `GET /api/admin/rewards` and `PUT /api/admin/rewards` configure daily base coins, the 7-day streak bonus, referral signup rewards and first OTP verification rewards. Staff access uses `rewards:view` and `rewards:manage` permissions.
-- `GET /api/rewards/daily/status` and `POST /api/rewards/daily/claim`: once-per-UTC-day coin rewards for full accounts. Claims are idempotent; users receive 10 coins daily and 30 coins on each 7th consecutive day, recorded in the combined coin ledger.
+- `GET /api/rewards/daily/status` and `POST /api/rewards/daily/claim`: once-per-UTC-day coin rewards for full accounts. Claims are idempotent; the Admin-configured daily base reward and extra 7-day streak bonus are recorded in the combined coin ledger.
 - `GET /api/features/profile-visits`: recent normal-user profile visitors, deduplicated by visitor for 90 days of history; self-views and blocked relationships are excluded. Guest accounts do not appear in the visit history.
 - `GET /api/features/notifications` and `PATCH /api/features/notifications/read`: authenticated notification inbox and mark-read support. Notifications are scoped to the signed-in user.
 - `GET /api/features/blocks`, `POST /api/features/blocks/:userId` and `DELETE /api/features/blocks/:userId`: block list, block and unblock. Blocking removes follow relationships in both directions.
@@ -91,9 +91,19 @@ Usage counters are stored in MongoDB with expiry and are not reset by restarting
 - `GET /api/profile/privacy` and `PATCH /api/profile/privacy` let a full account choose public, followers-only or private profile visibility, and opt out of being recorded in other users' profile-visit history.
 - Profile detail and public-ID lookup enforce visibility on the backend. Discover and Randoms include public profiles and profiles followed by the signed-in user. Block relationships prevent profile access. Guest accounts cannot change privacy settings.
 
-## Modules not yet available
+## Modules still pending
 
-Follow, block/unblock, user reporting, virtual gifts and the separate Guest wallet/ledger APIs are implemented. The report review queue and enforcement workflow still need an Admin Panel module. Guest coin recharge is not available; only Super Admin can credit or debit a Guest wallet. Gift recipient earning/settlement is not yet implemented. Audio/video calls and live viewing/hosting remain unavailable until dedicated real-time calling and streaming services, signaling, permissions and moderation controls are implemented. Normal user coins are never shared with Guest accounts.
+- Audio/video calling: WebRTC media/signaling, incoming-call workflow, user call rates, server-side per-minute billing, settlement and call history.
+- Live streaming: ingest/delivery infrastructure, live rooms, comments/reactions, creator tools, moderation and replay controls. The platform toggle exists, but no streaming service is connected.
+- Payment provider integration: BDT recharge, provider callbacks/webhooks, refunds and reconciliation. Binance/USDT recharge remains paused pending legal/compliance confirmation in Bangladesh.
+- Automatic Agent commission accrual from eligible paid transactions; the current Agent ledger supports Admin adjustments only.
+- Gift recipient earnings/settlement and creator conversion rules; gift sender debit and received-gift history are implemented, but recipient payout is not.
+- Automated face/liveness verification; current profile verification is manual Admin review of uploaded ordinary and live photos.
+- Automated payout execution; withdrawals are manually approved/rejected/marked paid by Admin and no payout provider is connected.
+- Ad billing, campaign targeting and third-party ad network integration; campaign management and basic counters are implemented.
+- Real-time push delivery for all notification types and production-scale monitoring/load testing.
+
+Guest coin recharge is not available; only Super Admin can credit or debit a Guest wallet. Normal user coins are never shared with Guest accounts.
 
 ## API examples
 
