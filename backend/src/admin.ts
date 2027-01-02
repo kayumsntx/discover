@@ -120,7 +120,7 @@ const GUEST_LIMITS={
 } as const;
 
 const STAFF_PERMISSIONS=[
-  'overview:view','users:view','users:ban','users:unban',
+  'overview:view','users:view','users:manage','users:ban','users:unban',
   'users:delete','coins:adjust','verification:view','verification:review','reports:view','reports:review','gifts:view','gifts:manage','rewards:view','rewards:manage','support:view','support:reply','support:manage','agents:view','agents:manage','withdrawals:view','withdrawals:review','withdrawals:manage','diamonds:adjust','platform:view','platform:manage','audit:view','analytics:view','ads:view','ads:manage'
 ];
 async function makeStaffPassword(password:string){
@@ -284,16 +284,18 @@ router.get('/overview',access('overview:view'),async(_req,res)=>{
   res.json({totalUsers,activeUsers,bannedUsers,modules:{advertisements:'planned',coins:'combined_wallet',agents:'planned',reports:'planned',liveModeration:'planned'}});
 });
 router.patch('/users/:id/diamonds',access('diamonds:adjust'),async(req:AdminRequest,res)=>{const user=await userModel().findById(req.params.id);if(!user)return res.status(404).json({error:'User not found'});const amount=Number(req.body.amount),reason=String(req.body.reason||'').trim(),idempotencyKey=String(req.body.idempotencyKey||'');if(!Number.isInteger(amount)||amount===0||Math.abs(amount)>1000000)return res.status(400).json({error:'Diamond adjustment must be a non-zero whole number up to 1,000,000'});if(!reason||reason.length>500||!/^[a-f0-9-]{16,80}$/i.test(idempotencyKey))return res.status(400).json({error:'A reason and valid idempotency key are required'});let ledger:any;try{ledger=await DiamondTransaction.create({userId:user._id,amount,balanceAfter:0,type:'admin_adjustment',reason,idempotencyKey,actorType:req.actorType||'admin',actorId:req.actorId||'admin',status:'pending'});}catch(error:any){if(error?.code!==11000)throw error;const existing:any=await DiamondTransaction.findOne({userId:user._id,idempotencyKey}).lean();return res.json({ok:true,duplicate:true,transaction:existing});}const marker='diamondAppliedOps.'+idempotencyKey,condition:any={_id:user._id,[marker]:{$ne:true}};if(amount<0)condition.diamondBalance={$gte:Math.abs(amount)};const updated:any=await userModel().findOneAndUpdate(condition,{$inc:{diamondBalance:amount},$set:{[marker]:true}},{new:true}).select('diamondBalance').lean();if(!updated){await DiamondTransaction.deleteOne({_id:ledger._id});return res.status(400).json({error:'Insufficient diamond balance'});}const transaction:any=await DiamondTransaction.findOneAndUpdate({_id:ledger._id},{$set:{balanceAfter:Number(updated.diamondBalance||0),status:'completed'}},{new:true}).lean();return res.status(201).json({ok:true,diamondBalance:Number(updated.diamondBalance||0),transaction});});
+
+router.patch('/users/:id/account-kind',access('users:manage'),async(req,res)=>{const accountKind=String(req.body.accountKind||'');if(!['human','ai','virtual','official'].includes(accountKind))return res.status(400).json({error:'Choose a valid account designation'});const user=await userModel().findOneAndUpdate({_id:req.params.id,accountType:{$ne:'guest'}},{$set:{accountKind}},{new:true}).select('accountKind').lean();if(!user)return res.status(404).json({error:'User not found'});return res.json({ok:true,accountKind:user.accountKind});});
 router.get('/users',access('users:view'),async(req,res)=>{
   const q=String(req.query.q||'').trim().slice(0,100);
   const page=Math.max(1,Math.min(10000,Number(req.query.page)||1));
   const filter:any={$and:[{$or:[{accountType:'user'},{accountType:{$exists:false}}]}]};
   if(q){const safe=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');filter.$and.push({$or:[{email:{$regex:safe,$options:'i'}},{phone:{$regex:safe,$options:'i'}},{'profile.displayName':{$regex:safe,$options:'i'}}]});}
   const [users,total]=await Promise.all([
-    userModel().find(filter).select('email phone profile isActive createdAt coinBalance diamondBalance').sort({createdAt:-1}).skip((page-1)*25).limit(25).lean(),
+    userModel().find(filter).select('email phone profile isActive createdAt coinBalance diamondBalance accountKind').sort({createdAt:-1}).skip((page-1)*25).limit(25).lean(),
     userModel().countDocuments(filter)
   ]);
-  res.json({users:users.map((u:any)=>({id:String(u._id),email:u.email||'',phone:u.phone||'',displayName:u.profile?.displayName||'',avatarUrl:u.profile?.avatarUrl||'',isActive:u.isActive!==false,coinBalance:Number(u.coinBalance||0),diamondBalance:Number(u.diamondBalance||0),createdAt:u.createdAt||null})),total,page,pages:Math.max(1,Math.ceil(total/25))});
+  res.json({users:users.map((u:any)=>({id:String(u._id),email:u.email||'',phone:u.phone||'',displayName:u.profile?.displayName||'',avatarUrl:u.profile?.avatarUrl||'',isActive:u.isActive!==false,coinBalance:Number(u.coinBalance||0),diamondBalance:Number(u.diamondBalance||0),accountKind:u.accountKind||'human',createdAt:u.createdAt||null})),total,page,pages:Math.max(1,Math.ceil(total/25))});
 });
 
 
