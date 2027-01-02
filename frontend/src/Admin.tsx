@@ -4,7 +4,8 @@ import './admin.css';
 type AdminUser={id:string;email:string;phone:string;displayName:string;avatarUrl:string;isActive:boolean;coinBalance:number;createdAt:string|null};
 type Staff={id:string;name:string;email:string;permissions:string[];isActive:boolean;createdAt?:string};
 type GuestAccount={id:string;displayName:string;isActive:boolean;expiresAt:string|null;createdAt:string|null;balance:number};
-type Permission='overview:view'|'users:view'|'users:ban'|'users:unban'|'users:delete'|'coins:adjust'|'verification:view'|'verification:review';
+type Permission='overview:view'|'users:view'|'users:ban'|'users:unban'|'users:delete'|'coins:adjust'|'verification:view'|'verification:review'|'reports:view'|'reports:review';
+type UserReport={id:string;reporterId:string;reporterName:string;targetUserId:string;targetName:string;targetActive:boolean;reason:string;details:string;status:string;createdAt:string|null};
 type VerificationRequest={id:string;displayName:string;email:string;phone:string;status:string;submittedAt:string|null;reviewedAt:string|null;reviewNote:string};
 
 type GuestPermission=
@@ -65,7 +66,9 @@ const PERMISSIONS:{id:Permission;label:string;description:string}[]=[
  {id:'users:delete',label:'Delete Users',description:'Permanently delete user accounts'},
  {id:'coins:adjust',label:'Adjust Coins',description:'Add or deduct user coins'},
  {id:'verification:view',label:'View verification requests',description:'View submitted identity verification photos and statuses'},
- {id:'verification:review',label:'Review verification requests',description:'Approve or reject profile verification'}
+ {id:'verification:review',label:'Review verification requests',description:'Approve or reject profile verification'},
+ {id:'reports:view',label:'View user reports',description:'Review submitted user safety reports'},
+ {id:'reports:review',label:'Moderate reported users',description:'Resolve reports and apply moderation actions'}
 ];
 
 export default function Admin(){
@@ -75,7 +78,7 @@ export default function Admin(){
  const [loginMode,setLoginMode]=useState<'admin'|'staff'>('admin');
  const [email,setEmail]=useState(''),[password,setPassword]=useState('');
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
- const [section,setSection]=useState<'overview'|'users'|'staff'|'guest'|'verification'>('overview');
+ const [section,setSection]=useState<'overview'|'users'|'staff'|'guest'|'verification'|'reports'>('overview');
  const [guestSettings,setGuestSettings]=useState<GuestSettings>(DEFAULT_GUEST_SETTINGS);
  const [guestBusy,setGuestBusy]=useState(false);
  const [guestAccounts,setGuestAccounts]=useState<GuestAccount[]>([]);
@@ -83,6 +86,8 @@ export default function Admin(){
  const [stats,setStats]=useState({totalUsers:0,activeUsers:0,bannedUsers:0});
  const [users,setUsers]=useState<AdminUser[]>([]);
  const [verificationRequests,setVerificationRequests]=useState<VerificationRequest[]>([]);
+ const [reports,setReports]=useState<UserReport[]>([]);
+ const [reportBusy,setReportBusy]=useState('');
  const [verificationNotes,setVerificationNotes]=useState<Record<string,string>>({});
  const [verificationBusy,setVerificationBusy]=useState('');
  const [query,setQuery]=useState('');
@@ -127,6 +132,7 @@ export default function Admin(){
     const d=await request('/staff');
     setStaff(d.staff||[]);
    }
+   if(can('reports:view')&&section==='reports'){const d=await request('/reports?status=open');setReports(d.reports||[]);}
    if(can('verification:view')&&section==='verification'){
     const d=await request('/verification/requests?status=pending');
     setVerificationRequests(d.requests||[]);
@@ -229,6 +235,11 @@ export default function Admin(){
   finally{setGuestCoinBusy(false);}
  }
 
+ async function reviewReport(id:string,status:'reviewing'|'resolved'|'dismissed',action:'none'|'ban_24h'|'ban_7d'|'ban_permanent'|'unban'='none'){
+  const note=window.prompt('Moderation note (optional):','')??'';setReportBusy(id);setError('');
+  try{await request('/reports/'+id,{method:'PATCH',body:JSON.stringify({status,action,note})});setReports(old=>old.filter(x=>x.id!==id));}
+  catch(e){setError(e instanceof Error?e.message:'Could not update report');}finally{setReportBusy('');}
+ }
  async function reviewVerification(id:string,decision:'verified'|'rejected'){
   const note=(verificationNotes[id]||'').trim();
   if(decision==='rejected'&&!note){setError('Add a review note when rejecting a verification request.');return;}
@@ -302,7 +313,8 @@ export default function Admin(){
   ...(can('overview:view')?[{id:'overview' as const,label:'▦ Overview'}]:[]),
   ...(can('users:view')?[{id:'users' as const,label:'♙ Users'}]:[]),
   ...(role==='admin'?[{id:'staff' as const,label:'♧ Staff Management'},{id:'guest' as const,label:'♙ Guest Settings'}]:[]),
-  ...(can('verification:view')?[{id:'verification' as const,label:'✓ Verification'}]:[])
+  ...(can('verification:view')?[{id:'verification' as const,label:'✓ Verification'}]:[]),
+  ...(can('reports:view')?[{id:'reports' as const,label:'⚑ User Reports'}]:[])
  ];
 
  return <div className="admin-shell">
@@ -316,7 +328,7 @@ export default function Admin(){
    </div>
   </aside>
   <main className="admin-main">
-   <header><div><small>DISCOVER / ADMIN</small><h1>{section==='overview'?'Overview':section==='users'?'User management':section==='staff'?'Staff management':section==='guest'?'Guest Settings':'Profile verification'}</h1></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></header>
+   <header><div><small>DISCOVER / ADMIN</small><h1>{section==='overview'?'Overview':section==='users'?'User management':section==='staff'?'Staff management':section==='guest'?'Guest Settings':section==='reports'?'User reports':'Profile verification'}</h1></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></header>
    {error&&<p className="admin-error">{error}</p>}
 
    {role==='staff'&&visibleSections.length===0&&<section className="admin-panel">
@@ -366,6 +378,13 @@ export default function Admin(){
      </tr>)}
     </tbody></table>{!verificationRequests.length&&<p className="admin-muted">No pending verification requests.</p>}</div>
    </section>}
+   {section==='reports'&&can('reports:view')&&<section className="admin-panel">
+    <div className="admin-staff-heading"><div><h2>Open user reports</h2><p>Review community reports. Banning a user revokes active login sessions.</p></div><button className="admin-refresh" onClick={load}>Refresh ↻</button></div>
+    <div className="admin-table-wrap"><table><thead><tr><th>Reported user</th><th>Reporter</th><th>Reason / Details</th><th>Submitted</th><th>Moderation</th></tr></thead><tbody>
+     {reports.map(item=><tr key={item.id}><td><b>{item.targetName}</b><small>{item.targetUserId}</small><small>{item.targetActive?'Active':'Banned'}</small></td><td>{item.reporterName}<small>{item.reporterId}</small></td><td><b>{item.reason}</b><small>{item.details||'No additional details'}</small></td><td>{item.createdAt?new Date(item.createdAt).toLocaleString():'—'}</td><td>{can('reports:review')?<><button className="admin-unban" disabled={reportBusy===item.id} onClick={()=>reviewReport(item.id,'reviewing')}>Reviewing</button>{' '}<button className="admin-danger" disabled={reportBusy===item.id} onClick={()=>reviewReport(item.id,'resolved','ban_24h')}>Ban 24h</button>{' '}<button className="admin-danger" disabled={reportBusy===item.id} onClick={()=>reviewReport(item.id,'resolved','ban_7d')}>Ban 7d</button>{' '}<button className="admin-danger" disabled={reportBusy===item.id} onClick={()=>reviewReport(item.id,'resolved','ban_permanent')}>Permanent ban</button>{' '}<button className="admin-unban" disabled={reportBusy===item.id} onClick={()=>reviewReport(item.id,'dismissed')}>Dismiss</button></>:<span className="admin-muted">View only</span>}</td></tr>)}
+    </tbody></table>{!reports.length&&<p className="admin-muted">No open reports.</p>}</div>
+   </section>}
+
    {section==='staff'&&role==='admin'&&<section className="admin-panel">
     <div className="admin-staff-heading"><div><h2>Staff accounts</h2><p>Create staff accounts and control their access to Admin Panel.</p></div><button className="admin-primary" onClick={openCreateStaff}>+ Create Staff</button></div>
     <div className="admin-table-wrap"><table><thead><tr><th>Staff</th><th>Permissions</th><th>Status</th><th>Action</th></tr></thead><tbody>
