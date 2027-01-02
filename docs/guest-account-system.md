@@ -54,7 +54,7 @@ Usage counters are stored in MongoDB with expiry and are not reset by restarting
 ## Agent program
 
 - Full accounts can apply for the Agent program through `GET /api/features/agents/me` and `POST /api/features/agents/apply`. Applications are pending until Admin review.
-- Admin Agent Management: `GET /api/admin/agents` and `PATCH /api/admin/agents/:id` approve, reject or suspend agents and configure commission percentage. Approved agents receive a unique `AG` referral code; registrations using that code are attributed to the agent and increment referral count.
+- Admin Agent Management: `GET /api/admin/agents` and `PATCH /api/admin/agents/:id` approve, reject or suspend agents and configure commission percentage. `POST /api/admin/agents/:id/commission` applies idempotency-protected, reason-required manual commission credits/debits with a separate ledger; agents can view the last 50 commission transactions. Approved agents receive a unique `AG` referral code; registrations using that code are attributed to the agent and increment referral count.
 - Agent commission balance remains zero until eligible paid transactions and the payment settlement pipeline are implemented; no commission or cash payout is fabricated from signups.
 
 ## Customer support
