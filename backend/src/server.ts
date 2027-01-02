@@ -167,7 +167,7 @@ const BinancePayOrderSchema=new Schema({
  paidAt:{type:Date,default:null}
 },{timestamps:true,collection:'discoverbinancepayorders'});
 BinancePayOrderSchema.index({userId:1,idempotencyKey:1},{unique:true});
-BinancePayOrderSchema.index({transactionId:1},{unique:true,sparse:true});
+
 const BinancePayOrder=mongoose.models.DiscoverBinancePayOrder||mongoose.model('DiscoverBinancePayOrder',BinancePayOrderSchema);
 
 const CallSessionSchema=new Schema({
@@ -385,13 +385,13 @@ async function verifyBinancePayWebhook(req:any){
  if(newSerial||newSignature){
   if(!newSerial||!newSignature||!/^[A-F0-9]{32}$/.test(newSerial))return false;
   let certs=binanceNewCertificates;
-  if(!certs.has(newSerial)&&Date.now()-binanceNewCertificatesAt>=60_000)certs=await loadBinanceCertificates(true,true);
+  if(Date.now()-binanceNewCertificatesAt>=24*60*60*1000||(!certs.has(newSerial)&&Date.now()-binanceNewCertificatesAt>=60_000))certs=await loadBinanceCertificates(true,true);
   if(!certs.has(newSerial))return false;
   try{return verifySignature('RSA-SHA256',Buffer.from(payload),certs.get(newSerial)!,Buffer.from(newSignature,'base64'));}catch{return false;}
  }
  if(!oldSerial||!oldSignature)return false;
  let certs=binanceLegacyCertificates;
- if(!certs.has(oldSerial)&&Date.now()-binanceLegacyCertificatesAt>=60_000)certs=await loadBinanceCertificates(false,true);
+ if(Date.now()-binanceLegacyCertificatesAt>=24*60*60*1000||(!certs.has(oldSerial)&&Date.now()-binanceLegacyCertificatesAt>=60_000))certs=await loadBinanceCertificates(false,true);
  if(!certs.has(oldSerial))return false;
  try{return verifySignature('RSA-SHA256',Buffer.from(payload),certs.get(oldSerial)!,Buffer.from(oldSignature,'base64'));}catch{return false;}
 }
@@ -444,7 +444,7 @@ app.post('/api/payments/binance/orders',auth,async(req:AuthedRequest,res)=>{
  const coinsToCredit=Math.floor(amount*Number(settings.binancePayCoinsPerUsdt));
  if(!Number.isSafeInteger(coinsToCredit)||coinsToCredit<1||coinsToCredit>100000000)return res.status(400).json({error:'Configured USDT-to-Coin rate produces an invalid credit'});
  const existing:any=await BinancePayOrder.findOne({userId:req.userId,idempotencyKey});
- if(existing&&existing.status!=='failed')return res.json({ok:true,order:{id:String(existing._id),merchantTradeNo:existing.merchantTradeNo,amountUsdt:existing.amountUsdt,coinsToCredit:existing.coinsToCredit,status:existing.status,checkoutUrl:existing.checkoutUrl,qrContent:existing.qrContent,qrcodeLink:existing.qrcodeLink,expiresAt:existing.expiresAt}});
+ if(existing)return res.json({ok:true,order:{id:String(existing._id),merchantTradeNo:existing.merchantTradeNo,amountUsdt:existing.amountUsdt,coinsToCredit:existing.coinsToCredit,status:existing.status,checkoutUrl:existing.checkoutUrl,qrContent:existing.qrContent,qrcodeLink:existing.qrcodeLink,expiresAt:existing.expiresAt}});
  const merchantTradeNo='DP'+randomBytes(14).toString('hex').toUpperCase();
  const order:any=await BinancePayOrder.create({userId:req.userId,merchantTradeNo,idempotencyKey,amountUsdt:amount,coinsToCredit,currency:'USDT',status:'creating'});
  try{
