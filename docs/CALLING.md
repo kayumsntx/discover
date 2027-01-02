@@ -33,3 +33,8 @@ Calls use the existing authenticated WebSocket endpoint, `/api/chat`. Send the e
 ## Production limitations — not yet complete
 
 This is the backend signalling foundation, not a production-ready calling product. The client still needs a call screen, WebRTC peer connection management, device permission handling, ringing timeout UX, reconnect behaviour, and call history. A STUN/TURN configuration and a reliable TURN relay are required for dependable connectivity across restrictive NATs and mobile networks. Current billing is settled when an end event arrives; disconnect/crash recovery, pre-authorized balance reservation, and automated reconciliation must be implemented and tested before enabling paid calls in production. Do not assume media is encrypted end-to-end by this signalling service.
+
+
+## Frontend status
+
+The Chat screen now exposes Audio and Video actions for normal accounts, displays incoming-call accept/decline controls, requests microphone/camera permission, relays WebRTC descriptions and ICE candidates, and shows the final billed-minute/coin summary. A public STUN server is currently configured for peer discovery only. No TURN relay is configured, so connections can fail on restrictive NATs, carrier networks, or corporate firewalls. The UI is an initial integration and still requires cross-device browser testing, accessibility review, call recovery, and billing reconciliation before paid production use.
