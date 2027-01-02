@@ -14,7 +14,7 @@ export async function terminateLiveKitRoom(room:string){
  const header=Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url');
  const payload=Buffer.from(JSON.stringify({iss:apiKey,sub:'discover-admin',nbf:now-5,iat:now,exp:now+60,video:{roomAdmin:true,room}})).toString('base64url');
  const body=header+'.'+payload,token=body+'.'+createHmac('sha256',secret).update(body).digest('base64url');
- const base=String(process.env.LIVEKIT_URL).replace(/^ws/i,'http').replace(/\/$/,'');
+ const base=String(process.env.LIVEKIT_URL).replace(/^ws/i,'http').replace(/\/+$/,'');
  const response=await fetch(base+'/twirp/livekit.RoomService/DeleteRoom',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({room})});
  if(!response.ok&&response.status!==404)throw new Error('LiveKit room termination failed: '+response.status);
 }
@@ -25,7 +25,7 @@ export async function removeLiveKitParticipant(room:string,identity:string){
  const header=Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url');
  const payload=Buffer.from(JSON.stringify({iss:apiKey,sub:'discover-admin',nbf:now-5,iat:now,exp:now+60,video:{roomAdmin:true,room}})).toString('base64url');
  const body=header+'.'+payload,token=body+'.'+createHmac('sha256',secret).update(body).digest('base64url');
- const base=String(process.env.LIVEKIT_URL).replace(/^ws/i,'http').replace(/\\/$/,'');
+ const base=String(process.env.LIVEKIT_URL).replace(/^ws/i,'http').replace(/\/+$/,'');
  const response=await fetch(base+'/twirp/livekit.RoomService/RemoveParticipant',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({room,identity})});
  if(!response.ok&&response.status!==404)throw new Error('LiveKit participant removal failed: '+response.status);
 }
