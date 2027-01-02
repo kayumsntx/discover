@@ -36,6 +36,18 @@ After configuration, newly created rooms are assigned a LiveKit room name. The a
 
 The web client loads the official LiveKit JavaScript UMD SDK from jsDelivr and connects to the configured self-hosted server. The host publishes camera and microphone; viewers subscribe to host tracks. This external SDK script is a browser dependency, while media transport remains between browsers and the configured LiveKit server.
 
+### Repository deployment template
+
+A separate Compose project is provided under `deploy/livekit`; it does not attach to the Discover API or PackBang containers and does not use MongoDB.
+
+1. Copy `deploy/livekit/.env.example` to `deploy/livekit/.env` and replace both credential placeholders with a strong random API key and secret.
+2. From `deploy/livekit`, start only this project with `docker compose -p discover-livekit up -d`.
+3. Configure the Discover backend with the same `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`, and set `LIVEKIT_URL=wss://live.your-domain.example`.
+4. Put a TLS-enabled reverse proxy/load balancer in front of the LiveKit signaling port (7880). Point the DNS name to that endpoint. Forward the media TCP/UDP ports directly to the LiveKit host and allow UDP 50000–60000 plus TCP 7881 through the host firewall.
+5. Test from a separate mobile network, not only localhost/LAN.
+
+The template publishes only LiveKit's own signaling and WebRTC media ports. It does not modify existing Compose projects, Nginx configuration, MongoDB, or PackBang services. Do not expose port 7880 publicly without TLS; use the secure `wss://` endpoint in Discover.
+
 ### Self-hosted deployment requirements
 
 Run LiveKit as an isolated service with its own configuration, API key/secret and public DNS/TLS. Configure its advertised public IP, UDP media port range, TCP/TLS fallback and firewall/NAT rules according to the official [LiveKit deployment guide](https://docs.livekit.io/transport/self-hosting/deployment/). Do not reuse PackBang's MongoDB, Docker compose project, ports or credentials. Validate UDP reachability and TURN/TLS fallback from mobile networks before public launch.
