@@ -26,6 +26,9 @@ const StaffSession=mongoose.models.DiscoverStaffSession||mongoose.model('Discove
   tokenHash:{type:String,required:true,unique:true},
   expiresAt:{type:Date,required:true,expires:0}
 },{timestamps:true,collection:'discoverstaffsessions'}));
+
+const SupportTicket=mongoose.models.DiscoverSupportTicket||mongoose.model('DiscoverSupportTicket',new Schema({userId:{type:Schema.Types.ObjectId,required:true},subject:{type:String,required:true},category:{type:String,default:'general'},status:{type:String,default:'open'},assignedTo:{type:Schema.Types.ObjectId,default:null},lastMessageAt:{type:Date,default:Date.now}},{timestamps:true,collection:'discoversupporttickets',strict:false}));
+const SupportMessage=mongoose.models.DiscoverSupportMessage||mongoose.model('DiscoverSupportMessage',new Schema({ticketId:{type:Schema.Types.ObjectId,required:true},senderType:{type:String,required:true},senderId:{type:String,required:true},text:{type:String,required:true},readAt:{type:Date,default:null}},{timestamps:true,collection:'discoversupportmessages',strict:false}));
 const DiscoverReport=mongoose.models.DiscoverReport||mongoose.model('DiscoverReport',new Schema({reporterId:{type:Schema.Types.ObjectId,required:true,index:true},targetUserId:{type:Schema.Types.ObjectId,required:true,index:true},reason:{type:String,required:true},details:{type:String,default:''},status:{type:String,enum:['open','reviewing','resolved','dismissed'],default:'open',index:true}},{timestamps:true,collection:'discoverreports'}));
 
 const GiftCatalogSchema=new Schema({id:{type:String,required:true,unique:true,match:/^[a-z0-9_-]{2,40}$/},name:{type:String,required:true,trim:true,maxlength:50},emoji:{type:String,required:true,trim:true,maxlength:12},coinCost:{type:Number,required:true,min:1,max:1000000},active:{type:Boolean,default:true},sortOrder:{type:Number,default:0}},{timestamps:true,collection:'discovergiftcatalog'});
@@ -88,7 +91,7 @@ const GUEST_LIMITS={
 
 const STAFF_PERMISSIONS=[
   'overview:view','users:view','users:ban','users:unban',
-  'users:delete','coins:adjust','verification:view','verification:review','reports:view','reports:review','gifts:view','gifts:manage','rewards:view','rewards:manage'
+  'users:delete','coins:adjust','verification:view','verification:review','reports:view','reports:review','gifts:view','gifts:manage','rewards:view','rewards:manage','support:view','support:reply','support:manage'
 ];
 async function makeStaffPassword(password:string){
   const salt=randomBytes(16).toString('hex');
@@ -279,6 +282,11 @@ router.put('/gifts',access('gifts:manage'),async(req,res)=>{
  const gifts=await GiftCatalog.find({}).sort({sortOrder:1,name:1}).lean();
  return res.json({ok:true,gifts:gifts.map((g:any)=>({id:g.id,name:g.name,emoji:g.emoji,coinCost:g.coinCost,active:g.active!==false,sortOrder:g.sortOrder||0}))});
 });
+
+router.get('/support/tickets',access('support:view'),async(req,res)=>{const status=String(req.query.status||'open');const filter:any={};if(['open','in_progress','waiting_user','closed'].includes(status))filter.status=status;const tickets=await SupportTicket.find(filter).sort({lastMessageAt:-1}).limit(100).lean();const ids=[...new Set(tickets.map((t:any)=>String(t.userId)))];const users=await userModel().find({_id:{$in:ids}}).select('profile.displayName email phone').lean();const byId=new Map(users.map((u:any)=>[String(u._id),u]));return res.json({tickets:tickets.map((t:any)=>{const u:any=byId.get(String(t.userId));return{id:String(t._id),userId:String(t.userId),userName:u?.profile?.displayName||'Discover user',contact:u?.email||u?.phone||'',subject:t.subject,category:t.category,status:t.status,createdAt:t.createdAt||null,lastMessageAt:t.lastMessageAt||null};})});});
+router.get('/support/tickets/:id/messages',access('support:view'),async(req,res)=>{const ticket:any=await SupportTicket.findById(req.params.id).lean();if(!ticket)return res.status(404).json({error:'Support ticket not found'});const messages=await SupportMessage.find({ticketId:ticket._id}).sort({createdAt:1}).limit(200).lean();await SupportMessage.updateMany({ticketId:ticket._id,senderType:'user',readAt:null},{$set:{readAt:new Date()}});return res.json({ticket:{id:String(ticket._id),subject:ticket.subject,category:ticket.category,status:ticket.status,userId:String(ticket.userId)},messages:messages.map((m:any)=>({id:String(m._id),senderType:m.senderType,text:m.text,createdAt:m.createdAt||null}))});});
+router.post('/support/tickets/:id/messages',access('support:reply'),async(req:AdminRequest,res)=>{const text=String(req.body.text||'').trim();if(text.length<1||text.length>2000)return res.status(400).json({error:'Reply must be 1–2,000 characters'});const ticket:any=await SupportTicket.findById(req.params.id);if(!ticket)return res.status(404).json({error:'Support ticket not found'});if(ticket.status==='closed')return res.status(409).json({error:'Ticket is closed'});const message=await SupportMessage.create({ticketId:ticket._id,senderType:req.actorType||'admin',senderId:req.actorId||'admin',text});ticket.status='waiting_user';ticket.lastMessageAt=new Date();await ticket.save();return res.status(201).json({ok:true,message:{id:String(message._id),senderType:message.senderType,text,createdAt:message.createdAt}});});
+router.patch('/support/tickets/:id',access('support:manage'),async(req,res)=>{const status=String(req.body.status||'');if(!['open','in_progress','waiting_user','closed'].includes(status))return res.status(400).json({error:'Invalid ticket status'});const ticket=await SupportTicket.findByIdAndUpdate(req.params.id,{$set:{status}},{new:true});if(!ticket)return res.status(404).json({error:'Support ticket not found'});return res.json({ok:true,status:ticket.status});});
 router.get('/reports',access('reports:view'),async(req,res)=>{
   const status=String(req.query.status||'open');if(!['open','reviewing','resolved','dismissed','all'].includes(status))return res.status(400).json({error:'Invalid report status'});
   const filter:any=status==='all'?{}:{status};const rows:any[]=await DiscoverReport.find(filter).sort({createdAt:-1}).limit(200).lean();
