@@ -57,6 +57,11 @@ Usage counters are stored in MongoDB with expiry and are not reset by restarting
 - Signed-in users can fetch active scheduled campaigns with `GET /api/features/ads?placement=discover|sidebar|wallet`; impression and click counters use `POST /api/features/ads/:id/impression` and `POST /api/features/ads/:id/click`.
 - Campaign billing, targeting and automated ad network integrations are not enabled.
 
+## Audio / video call rate preferences
+
+- Full users can set audio and video per-minute coin rates through `PATCH /api/profile/call-rates`. Rates are whole numbers from 0 to 10,000; defaults are 10 audio and 25 video coins per minute.
+- The rates are displayed on profiles, but call signaling, media transport and server-side billing are still pending. The UI does not claim calls are available.
+
 ## User session security
 
 - Full accounts can inspect active sessions through `GET /api/sessions`, revoke an individual session with `DELETE /api/sessions/:id`, or revoke all other sessions with `POST /api/sessions/revoke-others`. The current session can be preserved while signing out other devices.
