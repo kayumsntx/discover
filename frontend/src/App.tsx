@@ -201,13 +201,14 @@ export default function App(){
     await room.connect(data.url,data.token);
     if(data.role==='host'){
      await room.localParticipant.enableCameraAndMicrophone();
+     setLiveCameraEnabled(true);setLiveMicrophoneEnabled(true);
      room.localParticipant.videoTrackPublications.forEach((publication:any)=>{if(publication.track&&liveLocalVideoRef.current)publication.track.attach(liveLocalVideoRef.current);});
      setLiveMediaStatus('You are live. Camera and microphone are publishing.');
     }else setLiveMediaStatus('Connected. Waiting for the host video/audio…');
    }catch(error){if(!cancelled)setLiveMediaStatus(error instanceof Error?error.message:'Could not connect to LiveKit.');}
   };
   void connect();
-  return()=>{cancelled=true;if(room){room.disconnect();if(liveKitRoomRef.current===room)liveKitRoomRef.current=null;}if(liveLocalVideoRef.current)liveLocalVideoRef.current.srcObject=null;if(liveRemoteContainerRef.current)liveRemoteContainerRef.current.replaceChildren();};
+  return()=>{cancelled=true;if(room){room.disconnect();if(liveKitRoomRef.current===room)liveKitRoomRef.current=null;}setLiveCameraEnabled(false);setLiveMicrophoneEnabled(false);if(liveLocalVideoRef.current)liveLocalVideoRef.current.srcObject=null;if(liveRemoteContainerRef.current)liveRemoteContainerRef.current.replaceChildren();};
  },[liveRoom?.id,token]);
 
  async function loadLiveEvents(){
@@ -668,8 +669,27 @@ export default function App(){
  </div>}
  {token&&page==='Live'&&platformConfig.liveEnabled&&guestCan('liveViewing')&&<div className="live-panel">
   <div className="sectionhead"><div><p className="eyebrow">DISCOVER LIVE</p><h2>Live rooms</h2></div><button className="secondary" onClick={loadLiveRooms}>Refresh</button></div>
+  {guestCan('liveHosting')&&<section className="live-creator-studio">
+   <div className="sectionhead"><div><p className="eyebrow">CREATOR STUDIO</p><h2>Schedule a live event</h2></div><span className="muted">Up to 5 upcoming events</span></div>
+   {!liveRoom&&<form className="live-event-form" onSubmit={createLiveEvent}>
+    <input required maxLength={80} placeholder="Event title" value={liveEventTitle} onChange={e=>setLiveEventTitle(e.target.value)}/>
+    <select value={liveEventCategory} onChange={e=>setLiveEventCategory(e.target.value)}><option>General</option><option>Music</option><option>Gaming</option><option>Talk</option><option>Education</option><option>Other</option></select>
+    <textarea maxLength={500} rows={2} placeholder="What will you stream? (optional)" value={liveEventDescription} onChange={e=>setLiveEventDescription(e.target.value)}/>
+    <label>Scheduled start <input type="datetime-local" required min={toLocalDateTimeInput(new Date(Date.now()+5*60*1000))} value={liveEventScheduledAt} onChange={e=>setLiveEventScheduledAt(e.target.value)}/></label>
+    <button className="primary" disabled={liveEventBusy||!liveEventTitle.trim()||!liveEventScheduledAt}>{liveEventBusy?'Saving…':'Schedule event'}</button>
+   </form>}
+   {liveEventNotice&&<p className="muted">{liveEventNotice}</p>}
+   <div className="live-event-list"><h3>Your creator schedule</h3>
+    {myLiveEvents.map(event=><article className="live-event-card" key={event.id}><div><b>{event.title}</b><small>{new Date(event.scheduledAt).toLocaleString()} · {event.category}</small>{event.description&&<small>{event.description}</small>}<small>Status: {event.status}</small></div><div>{event.status==='scheduled'&&<><button className="primary" disabled={liveEventBusy||new Date(event.scheduledAt).getTime()>Date.now()+15*60*1000||new Date(event.scheduledAt).getTime()<Date.now()-2*60*60*1000} onClick={()=>startLiveEvent(event)}>Go live</button><button className="text-button" disabled={liveEventBusy} onClick={()=>cancelLiveEvent(event)}>Cancel</button></>}</div></article>)}
+    {!myLiveEvents.length&&<p className="muted">You have no scheduled events.</p>}
+   </div>
+  </section>}
+  <section className="live-upcoming-events"><div className="sectionhead"><div><p className="eyebrow">COMMUNITY SCHEDULE</p><h2>Upcoming live events</h2></div><button className="secondary" onClick={loadLiveEvents}>Refresh events</button></div>
+   {liveEvents.map(event=><article className="live-event-card" key={event.id}><div><b>{event.title}</b><small>{event.hostName} · {event.category}</small><small>{new Date(event.scheduledAt).toLocaleString()}</small>{event.description&&<small>{event.description}</small>}</div><span className="live-event-status">{event.status==='live'?'LIVE NOW':'Scheduled'}</span></article>)}
+   {!liveEvents.length&&<p className="muted">No upcoming live events.</p>}
+  </section>
   {guestCan('liveHosting')&&!liveRoom&&<form className="live-create" onSubmit={createLiveRoom}><input maxLength={80} required placeholder="Live room title" value={liveRoomTitle} onChange={e=>setLiveRoomTitle(e.target.value)}/><select value={liveRoomCategory} onChange={e=>setLiveRoomCategory(e.target.value)}><option>General</option><option>Music</option><option>Gaming</option><option>Talk</option><option>Education</option><option>Other</option></select><button className="primary" disabled={liveBusy||!liveRoomTitle.trim()}>{liveBusy?'Starting…':'Create live room'}</button></form>}
-  {liveRoom&&<section className="live-active"><p className="eyebrow">{liveRoom.hostId===me?.id?'YOUR LIVE ROOM':'JOINED ROOM'}</p><h3>{liveRoom.title}</h3><p>{liveRoom.viewerCount||0} viewers · {liveRoom.category}</p><div className="live-media-stage"><video ref={liveLocalVideoRef} autoPlay playsInline muted className="live-local-video"/><div ref={liveRemoteContainerRef} className="live-remote-media"/><p className="live-media-status">{liveMediaStatus}</p></div>{liveRoom.hostId===me?.id?<button className="admin-danger" disabled={liveBusy} onClick={endLiveRoom}>End live room</button>:<button className="secondary" disabled={liveBusy} onClick={leaveLiveRoom}>Leave room</button>}</section>}
+  {liveRoom&&<section className="live-active"><p className="eyebrow">{liveRoom.hostId===me?.id?'YOUR LIVE ROOM':'JOINED ROOM'}</p><h3>{liveRoom.title}</h3><p>{liveRoom.viewerCount||0} viewers · {liveRoom.category}</p><div className="live-media-stage"><video ref={liveLocalVideoRef} autoPlay playsInline muted className="live-local-video"/><div ref={liveRemoteContainerRef} className="live-remote-media"/><p className="live-media-status">{liveMediaStatus}</p></div>{liveRoom.hostId===me?.id?<><div className="live-studio-controls"><button className="secondary" disabled={!liveRoom.mediaAvailable||!liveKitRoomRef.current} onClick={toggleLiveCamera}>{liveCameraEnabled?'Turn camera off':'Turn camera on'}</button><button className="secondary" disabled={!liveRoom.mediaAvailable||!liveKitRoomRef.current} onClick={toggleLiveMicrophone}>{liveMicrophoneEnabled?'Mute microphone':'Unmute microphone'}</button></div><button className="admin-danger" disabled={liveBusy} onClick={endLiveRoom}>End live room</button></>:<button className="secondary" disabled={liveBusy} onClick={leaveLiveRoom}>Leave room</button>}</section>}
   {liveNotice&&<p className="muted">{liveNotice}</p>}
   <div className="live-room-grid">{liveRooms.filter(room=>!liveRoom||room.id!==liveRoom.id).map(room=><article className="live-room-card" key={room.id}><div className="live-room-avatar">{room.hostAvatar?<img src={room.hostAvatar} alt=""/>:<Radio/>}</div><div><b>{room.title}</b><small>{room.hostName} · {room.category}</small><small>{room.viewerCount} viewers</small></div><div className="live-room-actions"><button className="primary" disabled={liveBusy||room.hostId===me?.id} onClick={()=>joinLiveRoom(room)}>Join</button><button className="text-button" disabled={liveBusy} onClick={()=>reportLiveRoom(room)}>Report</button></div></article>)}</div>
   {!liveRooms.length&&!liveRoom&&<div className="empty"><Radio/><h2>No live rooms right now</h2><p>When a host starts a room, it will appear here.</p></div>}
