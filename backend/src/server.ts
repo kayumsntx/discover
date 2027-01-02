@@ -688,7 +688,7 @@ app.post('/api/chat/groups/:id/members',auth,guestPermission('chat'),async(req:A
   return res.json({group:{id:String(group._id),name:group.name,ownerId:String(group.ownerId),memberIds:all,members:updated,lastMessageAt:group.lastMessageAt}});
 });
 
-// Private direct messages remain in-memory with their existing short retention; group messages are persisted in MongoDB.
+// Direct and group chat messages are persisted in MongoDB with separate retention rules.
 const DirectMessageSchema=new Schema({
   senderId:{type:Schema.Types.ObjectId,required:true,index:true},
   recipientId:{type:Schema.Types.ObjectId,required:true,index:true},
@@ -703,7 +703,6 @@ type ChatMessage = {id:string;from:string;to:string;text:string;sentAt:number;se
 function toChatMessage(message:any):ChatMessage{return{id:String(message._id),from:String(message.senderId),to:String(message.recipientId),text:message.text,sentAt:new Date(message.createdAt).getTime(),seenAt:message.seenAt?new Date(message.seenAt).getTime():null};}
 async function hasConversationMessages(a:string,b:string){return !!(await DirectMessage.exists({$or:[{senderId:a,recipientId:b},{senderId:b,recipientId:a}]}));}
 const socketsByUser = new Map<string, Set<WebSocket>>();
-const socketUsers = new WeakMap<WebSocket, string>();
 const guestSocketUsers = new WeakSet<WebSocket>();
 
 setAdminUserDeletionHook(userId=>{
@@ -742,10 +741,6 @@ setInterval(()=>{void cleanupExpiredGuestAccounts().catch(error=>console.error('
 const MAX_MESSAGES_TOTAL = 20000;
 const MAX_MESSAGES_PER_CONVERSATION = 500;
 const MESSAGE_TTL_MS = 24 * 60 * 60 * 1000;
-
-function conversationKey(a: string, b: string) {
-  return [a, b].sort().join(':');
-}
 
 function sendSocket(ws: WebSocket, data: unknown) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
