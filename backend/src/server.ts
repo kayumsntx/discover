@@ -930,6 +930,34 @@ chatWss.on('connection', ws => {
         }
       }
 
+      if(data.type==='group:open'){
+        if(isGuest){sendSocket(ws,{type:'error',error:'Group chat is available to full user accounts only'});return;}
+        const groupId=String(data.groupId||'');
+        if(!Types.ObjectId.isValid(groupId)){sendSocket(ws,{type:'error',error:'Invalid group'});return;}
+        const group:any=await ChatGroup.findOne({_id:groupId,memberIds:userId}).lean();
+        if(!group){sendSocket(ws,{type:'error',error:'Group not found'});return;}
+        const rows=await GroupMessage.find({groupId}).sort({createdAt:-1,_id:-1}).limit(100).lean();
+        sendSocket(ws,{type:'group:history',groupId,messages:rows.reverse().map((m:any)=>({id:String(m._id),groupId:String(m.groupId),senderId:String(m.senderId),text:m.text,createdAt:m.createdAt}))});
+        return;
+      }
+
+      if(data.type==='group:send'){
+        if(isGuest){sendSocket(ws,{type:'error',error:'Group chat is available to full user accounts only'});return;}
+        const groupId=String(data.groupId||''),textValue=typeof data.text==='string'?data.text.trim():'';
+        if(!Types.ObjectId.isValid(groupId)||!textValue||textValue.length>2000){sendSocket(ws,{type:'error',error:'Choose a group and enter a message of 1–2000 characters'});return;}
+        const now=Date.now();
+        if(now-windowStart>=60000){windowStart=now;messageCount=0;}
+        messageCount++;
+        if(messageCount>60){sendSocket(ws,{type:'error',error:'Message rate limit reached. Try again shortly.'});return;}
+        const group:any=await ChatGroup.findOne({_id:groupId,memberIds:userId});
+        if(!group){sendSocket(ws,{type:'error',error:'Group not found'});return;}
+        const message:any=await GroupMessage.create({groupId,senderId:userId,text:textValue});
+        group.lastMessageAt=message.createdAt||new Date();await group.save();
+        const event={type:'group:message',message:{id:String(message._id),groupId,senderId:userId,text:message.text,createdAt:message.createdAt}};
+        for(const memberId of group.memberIds)sendUser(String(memberId),event);
+        return;
+      }
+
       if (data.type === 'open') {
         const peerId = String(data.peerId || '');
 
