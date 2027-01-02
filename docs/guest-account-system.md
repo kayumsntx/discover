@@ -62,6 +62,11 @@ Usage counters are stored in MongoDB with expiry and are not reset by restarting
 - Full users can set audio and video per-minute coin rates through `PATCH /api/profile/call-rates`. Rates are whole numbers from 0 to 10,000; defaults are 10 audio and 25 video coins per minute.
 - The rates are displayed on profiles, but call signaling, media transport and server-side billing are still pending. The UI does not claim calls are available.
 
+## AI / Virtual / Official account designation
+
+- Admin can designate an existing full account as `human`, `ai`, `virtual` or `official` through `PATCH /api/admin/users/:id/account-kind` with the `users:manage` permission. Non-human designations are visibly labelled in user cards and profiles.
+- This is a transparent account designation only. AI conversation providers, automated account activity and autonomous live hosting are not enabled by this metadata.
+
 ## User session security
 
 - Full accounts can inspect active sessions through `GET /api/sessions`, revoke an individual session with `DELETE /api/sessions/:id`, or revoke all other sessions with `POST /api/sessions/revoke-others`. The current session can be preserved while signing out other devices.
