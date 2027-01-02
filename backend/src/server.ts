@@ -759,7 +759,7 @@ chatWss.on('connection', ws => {
           if(blocked){sendSocket(ws,{type:'call:error',error:'Calling is unavailable because one account has blocked the other'});return;}
           const [caller,recipient]=await Promise.all([User.findOne({_id:userId,accountType:'user',isActive:true}).select('_id coinBalance'),User.findOne({_id:peerId,accountType:'user',isActive:true,'profile.isComplete':true}).select('_id profile.audioCallRate profile.videoCallRate')]);
           if(!caller||!recipient){sendSocket(ws,{type:'call:error',error:'User not found or unavailable'});return;}
-          const rate=Number(kind==='audio'?recipient.profile.audioCallRate:recipient.profile.videoCallRate);
+          const rate=Number(kind==='audio'?recipient.profile?.audioCallRate:recipient.profile?.videoCallRate);
           if(!Number.isInteger(rate)||rate<0||rate>10000){sendSocket(ws,{type:'call:error',error:'Recipient call rate is invalid'});return;}
           const active=await CallSession.exists({status:{$in:['ringing','active']},$or:[{callerId:userId},{recipientId:userId},{callerId:peerId},{recipientId:peerId}]});
           if(active){sendSocket(ws,{type:'call:error',error:'One of the users is already in a call'});return;}
